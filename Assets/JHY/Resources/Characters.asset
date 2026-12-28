@@ -1,0 +1,52 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b69bf3610872ddc4f8edb8b53c370eb9, type: 3}
+  m_Name: Characters
+  m_EditorClassIdentifier: Assembly-CSharp::JHY.CharacterDatabase
+  characters:
+  - Name: "\uC0AC\uB9C8\uADC0"
+    Idle:
+    - {fileID: 21300000, guid: e256dfb0947dbea4badcf3a56c34df6a, type: 3}
+    - {fileID: 21300000, guid: c371dc370a5761f4c974ae6a3b1f662e, type: 3}
+    Jump:
+    - {fileID: 21300000, guid: ff519a97e9430b544b97f07a73107228, type: 3}
+    - {fileID: 21300000, guid: 2137a4ce53876d44ab9c4a3c04ae581e, type: 3}
+    - {fileID: 21300000, guid: 4cd95d7ba373b36498bd0e3083c48708, type: 3}
+    - {fileID: 21300000, guid: 2e339856bae910546a07d61b0b77c65f, type: 3}
+    - {fileID: 21300000, guid: dc80c39d81cd5d64abafebac4504decc, type: 3}
+    - {fileID: 21300000, guid: 9ac81ef432ba8e1458a7c6a307edc424, type: 3}
+    - {fileID: 21300000, guid: 63b0a266bf19c7049a55c6f65dbe6737, type: 3}
+    - {fileID: 21300000, guid: 504a39ca0981df4458ce2dfaeafa7c31, type: 3}
+    - {fileID: 21300000, guid: 2608eba4d745e2149879de1d4df05c6b, type: 3}
+    SlotSprites: []
+    IdleFps: 2.5
+    JumpFps: 20
+    DashFrame: 5
+    PixelsPerUnit: 60
+    Pivot: {x: 0.453125, y: 0.41875}
+    BodyHalf: {x: 34, y: 28}
+    HornStart: {x: 38, y: -34}
+  - Name: "\uAE30\uBCF8 \uACE4\uCDA9"
+    Idle: []
+    Jump: []
+    SlotSprites:
+    - {fileID: 21300000, guid: 85c912adfd3fadd478d0f38f416c3d33, type: 3}
+    - {fileID: 21300000, guid: 216abad1f263940499f885fec4c6c8d0, type: 3}
+    - {fileID: 21300000, guid: a26ca0ce914f3e144b7453b3f3bd69b3, type: 3}
+    - {fileID: 21300000, guid: c25227e6909af9a4a9b46d171c9ac69c, type: 3}
+    IdleFps: 2.5
+    JumpFps: 20
+    DashFrame: 0
+    PixelsPerUnit: 96
+    Pivot: {x: 0.5, y: 0.5}
+    BodyHalf: {x: 26, y: 20}
+    HornStart: {x: 20, y: -4}

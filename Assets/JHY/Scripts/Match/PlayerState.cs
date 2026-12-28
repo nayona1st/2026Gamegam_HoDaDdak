@@ -1,0 +1,83 @@
+using System;
+using Unity.Collections;
+using Unity.Netcode;
+using UnityEngine;
+
+namespace JHY
+{
+    public enum MatchMode : byte { FreeForAll, Teams }
+
+    /// <summary>대기방과 경기에서 한 자리를 차지한 플레이어. 방장이 쓰고 모두에게 동기화된다.</summary>
+    public struct PlayerState : INetworkSerializable, IEquatable<PlayerState>
+    {
+        public ulong ClientId;
+        /// <summary>계정 번호. 방장이 바뀌면 ClientId는 달라지므로 이것으로 자리를 찾아 준다.</summary>
+        public FixedString64Bytes PlayerId;
+        public FixedString64Bytes Name;
+        public byte Team;
+        public bool Ready;
+        /// <summary>사람 대신 방장의 컴퓨터가 조종하는 자리.</summary>
+        public bool IsBot;
+        /// <summary>경기 중에 나가면 false. 자리 번호가 바뀌지 않도록 경기가 끝날 때까지 남겨 둔다.</summary>
+        public bool Connected;
+        /// <summary>이번 점수를 놓고 이긴 판 수.</summary>
+        public byte Rounds;
+        public byte Points;
+        /// <summary>지금까지 받은 코스트의 합.</summary>
+        public int Budget;
+
+        public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
+        {
+            serializer.SerializeValue(ref ClientId);
+            serializer.SerializeValue(ref PlayerId);
+            serializer.SerializeValue(ref Name);
+            serializer.SerializeValue(ref Team);
+            serializer.SerializeValue(ref Ready);
+            serializer.SerializeValue(ref IsBot);
+            serializer.SerializeValue(ref Connected);
+            serializer.SerializeValue(ref Rounds);
+            serializer.SerializeValue(ref Points);
+            serializer.SerializeValue(ref Budget);
+        }
+
+        public bool Equals(PlayerState other) =>
+            ClientId == other.ClientId && PlayerId == other.PlayerId && Name == other.Name && Team == other.Team && Ready == other.Ready && IsBot == other.IsBot && Connected == other.Connected &&
+            Rounds == other.Rounds && Points == other.Points && Budget == other.Budget;
+
+        public override bool Equals(object obj) => obj is PlayerState other && Equals(other);
+        public override int GetHashCode() => ClientId.GetHashCode();
+    }
+
+    /// <summary>모드별 인원, 승리 조건, 코스트 규칙. 조정할 숫자는 여기에 모아 두었다.</summary>
+    public static class MatchRules
+    {
+        public const int MaxPlayers = 4;
+        /// <summary>한 점을 얻는 데 필요한 판 수(3판 2선).</summary>
+        public const int RoundsPerPoint = 2;
+
+        private const int StartCost = 100;
+        private const int CostGrowth = 20;
+        public const int LoserBonus = 50;
+
+        public static int MinPlayers(MatchMode mode) => mode == MatchMode.Teams ? 4 : 2;
+
+        /// <summary>개인전은 셋부터 판이 길어지므로 2점만 얻으면 이긴다.</summary>
+        public static int PointsToFinish(MatchMode mode, int playerCount) => mode == MatchMode.Teams || playerCount <= 2 ? 3 : 2;
+
+        /// <summary>정비 시간마다 받는 코스트. 0은 경기 시작, 1부터 재정비이며 갈수록 늘어난다.</summary>
+        public static int Income(int preparation) => StartCost + CostGrowth * preparation;
+
+        public static string Name(MatchMode mode) => mode == MatchMode.Teams ? "2대2" : "개인전";
+    }
+
+    /// <summary>자리별 색. 빨강은 뿔 전용이라 쓰지 않는다.</summary>
+    public static class PlayerColors
+    {
+        private static readonly Color[] Slots =
+        {
+            new Color(0.96f, 0.76f, 0.2f), new Color(0.35f, 0.66f, 0.95f), new Color(0.42f, 0.78f, 0.42f), new Color(0.72f, 0.5f, 0.92f),
+        };
+
+        public static Color Get(int slot) => Slots[Mathf.Clamp(slot, 0, Slots.Length - 1)];
+    }
+}

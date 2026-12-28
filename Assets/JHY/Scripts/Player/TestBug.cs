@@ -1,0 +1,487 @@
+using System.Collections.Generic;
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+
+namespace JHY
+{
+    /// <summary>
+    /// 멀티 확인용 임시 곤충. 승패에 관한 계산은 방장의 TestArena가 한다.
+    /// 손님은 내 곤충의 이동만 똑같은 계산으로 미리 보여 주고(기다리지 않고 바로 움직인다),
+    /// 방장의 결과가 오면 그 시점부터 다시 계산해서 맞춘다.
+    /// </summary>
+    [RequireComponent(typeof(BugHealth), typeof(BugVisual))]
+    public class TestBug : NetworkBehaviour
+    {
+        private const float SendInterval = 1f / 60f;
+        // 남의 곤충은 이만큼 늦게 보여 준다. 도착 간격이 들쭉날쭉해도 끊겨 보이지 않는다.
+        private const float ViewDelay = 0.075f;
+        private const float MaxExtrapolation = 0.1f;
+
+        public static readonly TestBug[] BySlot = new TestBug[MatchRules.MaxPlayers];
+
+        /// <summary>내가 조종하는 곤충. 없으면 null.</summary>
+        public static TestBug Mine
+        {
+            get
+            {
+                foreach (var bug in BySlot)
+                    if (bug != null && bug.IsMine) return bug;
+                return null;
+            }
+        }
+
+        /// <summary>내 곤충인지. 방장에게는 봇의 곤충도 IsOwner라서 자리로 구분한다.</summary>
+        public bool IsMine => IsSpawned && Slot == MatchManager.Instance.LocalSlot;
+
+        /// <summary>주인이 가리키는 위치(월드 좌표).</summary>
+        public Vector2 Aim { get; set; }
+
+        public BugHealth Health { get; private set; }
+        public int Slot => Health.Slot;
+
+        // 이동 계산에 쓰는 상태. 단위와 이름은 프로토타입과 같다(픽셀, 아래쪽이 +y).
+        internal float X, Y, Vx, Vy, Rot, Dash, DashCooldown, AirCooldown, Hit, Stagger, Hop, ShockTimer, BoostTimer, ReviveTimer;
+        internal int Face = 1, AirDashes;
+        /// <summary>떨어진 뒤 되살아나기를 기다리는 중인지. 이동도 공격도 못 하고, 맞지도 않는다.</summary>
+        internal bool IsReviving => ReviveTimer > 0f;
+        internal bool Grounded, DashedSinceLanding;
+        internal float WeightSpeed = 1f;
+        internal Vector2? PendingDash;
+        /// <summary>이번 돌진에 모은 힘(0~1).</summary>
+        internal float PendingCharge;
+        // 화면은 계산 단계 사이를 이어서 그린다.
+        internal float OldX, OldY;
+
+        internal BugStats Stats;
+        internal bool DashedInAir;
+        internal int Landings;
+        /// <summary>에프킬라를 맞아 공격력이 줄었는지. 손님의 화면에서는 표시에만 쓴다.</summary>
+        internal bool Weakened;
+        internal float SprayIn = 3f, SprayTickIn, ShootIn = 1f, SafeTimer;
+        internal int SprayTicksLeft, RevivesLeft;
+
+        // 무기 판정: 몸 기준 좌표와, 이번 단계의 실제 위치
+        internal Vector2[] WeaponLocal = System.Array.Empty<Vector2>(), WeaponWorld = System.Array.Empty<Vector2>();
+        internal DrawingShape[] WeaponShape = System.Array.Empty<DrawingShape>();
+        internal float WeaponRadius;
+
+        private struct Command
+        {
+            public float Time;
+            public Vector2 Aim, DashTarget;
+            public bool HasDash;
+            public byte DashNumber, DashCharge;
+        }
+
+        private readonly List<Command> commands = new List<Command>();
+        private readonly List<BugState> states = new List<BugState>();
+        private float clock, stepIn, sendIn, inputTime, lastInput, lastState, timeOffset;
+        private bool hidden, predicting, silent, dashQueued, hasOffset;
+        private byte dashNumber, dashSeen, dashCharge;
+        private Vector2 dashTarget, viewOffset;
+
+        private BotBrain bot;
+        private BugVisual visual;
+        // 클릭을 누르기 시작한 시각. 안 누르고 있으면 음수.
+        private float chargeAt = -1f, nextChargeEffect;
+        private float thrustUntil, launchedUntil, nextTrail;
+        private Vector2 lastPosition, motion;
+
+        private void Awake()
+        {
+            Health = GetComponent<BugHealth>();
+            visual = GetComponent<BugVisual>();
+        }
+
+        public override void OnNetworkSpawn()
+        {
+            BySlot[Slot] = this;
+            lastPosition = transform.position;
+            var start = TestArena.ToPixel(transform.position);
+            X = OldX = start.x;
+            Y = OldY = start.y;
+            Face = transform.position.x <= 0f ? 1 : -1;
+            AirDashes = TestArena.MaxAirDashes;
+            Aim = transform.position + Vector3.right * Face;
+            MatchManager.Instance.LoadoutChanged += OnLoadoutChanged;
+            bot = IsServer && MatchManager.Instance.GetPlayer(Slot).IsBot ? new BotBrain(this) : null;
+            SetUp();
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            if (MatchManager.Instance != null) MatchManager.Instance.LoadoutChanged -= OnLoadoutChanged;
+            for (var i = 0; i < BySlot.Length; i++)
+                if (BySlot[i] == this) BySlot[i] = null;
+        }
+
+        private void OnLoadoutChanged(int slot)
+        {
+            if (slot == Slot) SetUp();
+        }
+
+        private void SetUp()
+        {
+            var build = MatchManager.Instance.GetLoadout(Slot);
+            Stats = BugStats.From(build);
+            RevivesLeft = Stats.Revive;
+
+            var horn = new DrawingShape(PartDrawing.Decode(build.Weapon));
+            // 많이 그릴수록 무거워서 느리다.
+            WeightSpeed = Mathf.Clamp(1.12f - horn.Length * 0.6f / 1900f, 0.62f, 1.12f);
+
+            var shapes = new List<DrawingShape>();
+            if (horn.Points.Count > 0) shapes.Add(horn);
+            if (Stats.BackHorn && horn.Points.Count > 0) shapes.Add(horn.Mirrored());
+
+            var points = new List<Vector2>();
+            var owners = new List<DrawingShape>();
+            WeaponRadius = 0f;
+            foreach (var shape in shapes)
+                foreach (var p in shape.Points)
+                {
+                    points.Add(p);
+                    owners.Add(shape);
+                    WeaponRadius = Mathf.Max(WeaponRadius, p.magnitude * TestArena.DashThrust);
+                }
+            WeaponLocal = points.ToArray();
+            WeaponShape = owners.ToArray();
+            WeaponWorld = new Vector2[WeaponLocal.Length];
+        }
+
+        /// <summary>돌진할 준비가 된 정도. 1이면 지금 쓸 수 있다.</summary>
+        public float DashReadiness
+        {
+            get
+            {
+                if (IsReviving || Stats.Gun > 0 || !Grounded && (AirDashes <= 0 || Stats.Elytra)) return 0f;
+                return 1f - Mathf.Clamp01((Grounded ? DashCooldown : AirCooldown) / TestArena.DashSeconds);
+            }
+        }
+
+        private void Update()
+        {
+            if (!IsSpawned) return;
+            if (Health.IsAlive && MatchManager.Instance.Phase == MatchPhase.Fight)
+            {
+                if (IsMine) ReadMouse();
+                else if (bot != null && !IsReviving) bot.Think();
+            }
+            UpdateRevive();
+            visual.SetGrounded(Grounded);
+            visual.Look(Face > 0, -Rot * Mathf.Rad2Deg);
+            UpdateTrail();
+            visual.SetThrust(Time.time < thrustUntil ? TestArena.DashThrust : 1f);
+        }
+
+        private void UpdateRevive()
+        {
+            // 조금 남았을 때의 값은 흔들릴 수 있으므로 처음 기다리기 시작할 때만 숨긴다.
+            if (!hidden && ReviveTimer > 0.3f)
+            {
+                hidden = true;
+                visual.Hide();
+            }
+            else if (hidden && !IsReviving)
+            {
+                hidden = false;
+                visual.Appear(TestArena.ReviveSafeSeconds);
+                if (TestEffects.Instance != null) TestEffects.Instance.Arrive(transform.position, Slot);
+            }
+        }
+
+        // 잔상과 연기는 각자의 화면에서 보이는 움직임을 기준으로 만든다.
+        private void UpdateTrail()
+        {
+            Vector2 position = transform.position;
+            if (Time.deltaTime > 0f) motion = Vector2.Lerp(motion, (position - lastPosition) / Time.deltaTime, 0.4f);
+            lastPosition = position;
+            if (TestEffects.Instance == null || hidden || Time.time < nextTrail) return;
+            if (Time.time < thrustUntil + 0.05f)
+            {
+                nextTrail = Time.time + 0.028f;
+                var tint = Color.Lerp(PlayerColors.Get(Slot), Color.white, 0.4f);
+                tint.a = 0.45f;
+                visual.SpawnGhost(tint);
+            }
+            else if (Time.time < launchedUntil && motion.magnitude > 6f)
+            {
+                nextTrail = Time.time + 0.03f;
+                TestEffects.Instance.LaunchTrail(position, Slot);
+            }
+        }
+
+        private void ReadMouse()
+        {
+            var mouse = Mouse.current;
+            if (mouse == null || !Application.isFocused) return;
+            Aim = TestArena.ClampToArena(TestArena.ScreenToWorld(mouse.position.ReadValue()));
+
+            if (IsReviving)
+            {
+                chargeAt = -1f;
+                return;
+            }
+
+            var overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            if (Stats.Kneel == 0)
+            {
+                if (mouse.leftButton.wasPressedThisFrame && !overUi) RequestDash(Aim);
+                return;
+            }
+
+            // 누르는 동안 힘을 모았다가 떼면 돌진한다.
+            if (mouse.leftButton.wasPressedThisFrame && !overUi) chargeAt = Time.time;
+            if (chargeAt < 0f) return;
+            var charge = Mathf.Clamp01((Time.time - chargeAt) / TestArena.ChargeSeconds);
+            if (mouse.leftButton.isPressed)
+            {
+                if (Time.time < nextChargeEffect || TestEffects.Instance == null) return;
+                nextChargeEffect = Time.time + 0.04f;
+                TestEffects.Instance.Charge(transform.position, charge);
+                return;
+            }
+            chargeAt = -1f;
+            RequestDash(Aim, charge);
+        }
+
+        /// <summary>해당 위치로 돌진한다. 주인만 부른다. charge는 모은 힘(0~1).</summary>
+        public void RequestDash(Vector2 target, float charge = 0f)
+        {
+            if (IsServer)
+            {
+                PendingDash = TestArena.ToPixel(target);
+                PendingCharge = charge;
+                return;
+            }
+            dashNumber++;
+            dashTarget = target;
+            dashCharge = (byte)Mathf.RoundToInt(charge * 100f);
+            dashQueued = true;
+        }
+
+        // ---------- 방장 ----------
+
+        /// <summary>방장이 한 단계 계산할 때마다 부른다. 손님의 시계도 같이 흐른 것으로 본다.</summary>
+        internal void AdvanceInputTime(float dt)
+        {
+            if (inputTime > 0f) inputTime += dt;
+        }
+
+        internal void SendState(float time) => StateRpc(new BugState
+        {
+            Time = time, InputTime = inputTime, X = X, Y = Y, Vx = Vx, Vy = Vy, Rot = Rot,
+            Dash = Dash, DashCooldown = DashCooldown, AirCooldown = AirCooldown, Stagger = Stagger, Hop = Hop, ShockTimer = ShockTimer, BoostTimer = BoostTimer, ReviveTimer = ReviveTimer,
+            AirDashes = (byte)Mathf.Max(0, AirDashes), DashSeen = dashSeen, FacingRight = Face > 0, Grounded = Grounded,
+        });
+
+        // 유실돼도 다음 것이 바로 오므로 다시 보내지 않는다. 돌진은 번호를 매겨 매번 같이 보낸다.
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner, Delivery = RpcDelivery.Unreliable)]
+        private void InputRpc(float time, Vector2 aim, byte dash, Vector2 target, byte charge)
+        {
+            if (time <= lastInput || !IsFinite(aim) || !IsFinite(target) || !float.IsFinite(time)) return;
+            lastInput = time;
+            Aim = TestArena.ClampToArena(aim);
+            if (dash != dashSeen)
+            {
+                dashSeen = dash;
+                PendingDash = TestArena.ToPixel(target);
+                PendingCharge = Mathf.Clamp01(charge / 100f);
+            }
+            // 도착 간격의 흔들림은 천천히 따라가고, 크게 어긋났을 때만 바로 맞춘다.
+            inputTime = Mathf.Abs(time - inputTime) > 0.06f ? time : inputTime + (time - inputTime) * 0.15f;
+        }
+
+        private static bool IsFinite(Vector2 v) => float.IsFinite(v.x) && float.IsFinite(v.y);
+
+        // ---------- 손님 ----------
+
+        [Rpc(SendTo.NotServer, Delivery = RpcDelivery.Unreliable)]
+        private void StateRpc(BugState state)
+        {
+            if (state.Time <= lastState) return;
+            lastState = state.Time;
+            states.Add(state);
+            if (states.Count > 60) states.RemoveAt(0);
+
+            // 가장 빨리 도착한 것을 기준으로 방장과의 시각 차이를 잡는다.
+            var sample = state.Time - Time.unscaledTime;
+            if (!hasOffset || Mathf.Abs(sample - timeOffset) > 0.4f) timeOffset = sample;
+            else timeOffset += (sample - timeOffset) * (sample > timeOffset ? 0.25f : 0.02f);
+            hasOffset = true;
+
+            if (predicting && state.InputTime > 0f) Reconcile(state);
+        }
+
+        /// <summary>내 곤충을 미리 움직인다. 매 프레임 한 번 부른다.</summary>
+        internal void Predict(TestArena arena, bool fighting)
+        {
+            if (!predicting)
+            {
+                // 지금 보이는 자리에서 이어서 시작한다.
+                if (states.Count > 0) Load(states[states.Count - 1]);
+                viewOffset = (Vector2)transform.position - TestArena.ToWorld(X, Y);
+                OldX = X;
+                OldY = Y;
+                commands.Clear();
+                predicting = true;
+            }
+
+            stepIn += Mathf.Min(0.05f, Time.deltaTime);
+            while (stepIn >= TestArena.Step)
+            {
+                stepIn -= TestArena.Step;
+                clock += TestArena.Step;
+                OldX = X;
+                OldY = Y;
+                var command = new Command { Time = clock, Aim = Aim, DashTarget = dashTarget, HasDash = dashQueued, DashNumber = dashNumber, DashCharge = dashCharge };
+                dashQueued = false;
+                commands.Add(command);
+                if (commands.Count > 180) commands.RemoveAt(0);
+                Apply(command);
+                arena.Move(this, fighting, TestArena.Step);
+            }
+
+            sendIn -= Time.unscaledDeltaTime;
+            if (sendIn <= 0f && clock > 0f)
+            {
+                sendIn = Mathf.Max(0f, sendIn + SendInterval);
+                InputRpc(clock, Aim, dashNumber, dashTarget, dashCharge);
+            }
+            Show(Vector2.Lerp(TestArena.ToWorld(OldX, OldY), TestArena.ToWorld(X, Y), stepIn / TestArena.Step));
+        }
+
+        private void Apply(Command command)
+        {
+            Aim = command.Aim;
+            if (!command.HasDash) return;
+            PendingDash = TestArena.ToPixel(command.DashTarget);
+            PendingCharge = command.DashCharge / 100f;
+        }
+
+        // 방장의 결과를 받아들이고, 방장이 아직 모르는 내 입력만 다시 계산한다.
+        private void Reconcile(BugState state)
+        {
+            float beforeX = X, beforeY = Y;
+            var aim = Aim;
+            Load(state);
+            commands.RemoveAll(c => c.Time <= state.InputTime && !(c.HasDash && (sbyte)(c.DashNumber - state.DashSeen) > 0));
+
+            silent = true;
+            var arena = TestArena.Instance;
+            var fighting = MatchManager.Instance.Phase == MatchPhase.Fight;
+            foreach (var command in commands)
+            {
+                Apply(command);
+                // 방장에게 늦게 도착할 돌진은 바로 다음 단계에서 쓴다.
+                if (command.Time > state.InputTime) arena.Move(this, fighting, TestArena.Step);
+            }
+            silent = false;
+            PendingDash = null;
+            Aim = aim;
+
+            // 어긋난 만큼은 순간이동하지 않고 짧은 시간에 걸쳐 메운다.
+            OldX += X - beforeX;
+            OldY += Y - beforeY;
+            viewOffset += TestArena.ToWorld(beforeX, beforeY) - TestArena.ToWorld(X, Y);
+            if (viewOffset.magnitude > 6f) viewOffset = Vector2.zero;
+        }
+
+        private void Load(BugState s)
+        {
+            X = s.X; Y = s.Y; Vx = s.Vx; Vy = s.Vy; Rot = s.Rot;
+            Dash = s.Dash; DashCooldown = s.DashCooldown; AirCooldown = s.AirCooldown; Stagger = s.Stagger; Hop = s.Hop; ShockTimer = s.ShockTimer; BoostTimer = s.BoostTimer; ReviveTimer = s.ReviveTimer;
+            AirDashes = s.AirDashes; Face = s.FacingRight ? 1 : -1; Grounded = s.Grounded;
+        }
+
+        /// <summary>방장이 보내 준 위치를 부드럽게 이어서 보여 준다. 남의 곤충과, 전투가 끝난 내 곤충에 쓴다.</summary>
+        internal void Follow()
+        {
+            if (states.Count == 0) return;
+            var time = Time.unscaledTime + timeOffset - ViewDelay;
+            while (states.Count >= 2 && states[1].Time <= time) states.RemoveAt(0);
+
+            var a = states[0];
+            var at = new Vector2(a.X, a.Y);
+            ReviveTimer = a.ReviveTimer;
+            ShockTimer = a.ShockTimer;
+            if (states.Count >= 2)
+            {
+                var b = states[1];
+                // 떨어진 곳에서 되살아날 곳으로 옮겨지는 모습은 보이지 않게 한다.
+                ReviveTimer = Mathf.Max(ReviveTimer, b.ReviveTimer);
+                at = Vector2.Lerp(at, new Vector2(b.X, b.Y), Mathf.InverseLerp(a.Time, b.Time, time));
+            }
+            else
+            {
+                at += new Vector2(a.Vx, a.Vy) * Mathf.Clamp(time - a.Time, 0f, MaxExtrapolation);
+            }
+            Rot = a.Rot;
+            Face = a.FacingRight ? 1 : -1;
+            Grounded = a.Grounded;
+
+            var world = TestArena.ToWorld(at.x, at.y);
+            if (predicting)
+            {
+                predicting = false;
+                viewOffset = (Vector2)transform.position - world;
+            }
+            Show(world);
+        }
+
+        private void Show(Vector2 world)
+        {
+            viewOffset *= Mathf.Exp(-11f * Time.deltaTime);
+            transform.position = world + viewOffset;
+        }
+
+        // ---------- 연출 ----------
+
+        /// <summary>연출을 모든 화면에서 재생한다. 손님이 미리 계산하는 중이면 내 화면에만 바로 보여 준다.</summary>
+        internal void Emit(TestEffect effect, Vector2 position, float value, Vector2 direction = default, int by = -1)
+        {
+            if (IsServer) EffectRpc(effect, position, value, direction, (sbyte)by);
+            else if (!silent) PlayEffect(effect, position, value, direction, by);
+        }
+
+        [Rpc(SendTo.ClientsAndHost)]
+        private void EffectRpc(TestEffect effect, Vector2 position, float value, Vector2 direction, sbyte by)
+        {
+            // 내 움직임의 연출은 미리 보여 줬다.
+            if (IsOwner && !IsServer && (effect == TestEffect.Dash || effect == TestEffect.Jump || effect == TestEffect.Land)) return;
+            PlayEffect(effect, position, value, direction, by);
+        }
+
+        private void PlayEffect(TestEffect effect, Vector2 position, float value, Vector2 direction, int by)
+        {
+            switch (effect)
+            {
+                case TestEffect.Dash:
+                    thrustUntil = Time.time + 0.2f;
+                    visual.Squash(-0.28f);
+                    visual.PlayDash();
+                    break;
+                case TestEffect.Jump:
+                    visual.Squash(-0.2f);
+                    visual.PlayJump();
+                    break;
+                case TestEffect.Land:
+                    visual.Squash(0.28f);
+                    break;
+                case TestEffect.Weaken:
+                    Weakened = true;
+                    break;
+                case TestEffect.Hit:
+                    visual.Flash();
+                    if (direction.sqrMagnitude < 0.01f) break;
+                    visual.Squash(0.4f);
+                    launchedUntil = Time.time + 0.7f;
+                    thrustUntil = 0f;
+                    break;
+            }
+            if (TestEffects.Instance != null) TestEffects.Instance.Play(effect, position, value, direction, Slot, IsMine, by);
+        }
+    }
+}
