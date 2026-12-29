@@ -25,7 +25,7 @@ namespace JHY
         private Text closeText, leaveText;
         // 메인 메뉴에서 연 창인지
         private bool inMenu;
-        // 메인 메뉴의 설정 버튼으로 바로 열었는지. 설정을 닫으면 창도 함께 닫힌다.
+        // 메인 메뉴나 대기방의 설정 버튼으로 바로 열었는지. 설정을 닫으면 창도 함께 닫힌다.
         private bool settingsOnly;
         private Text fullScreenText;
         // SoundKind마다 소리 크기를 보여 주는 칸
@@ -43,11 +43,11 @@ namespace JHY
 
         // ---------- 열고 닫기 ----------
 
-        /// <summary>메인 메뉴에서 설정을 바로 연다.</summary>
+        /// <summary>메인 메뉴나 대기방에서 설정을 바로 연다. 닫으면 있던 화면으로 돌아간다.</summary>
         public static void OpenSettings()
         {
-            if (instance == null || IsOpen || !RoomUI.IsMenuFree) return;
-            instance.Open(true);
+            if (instance == null || IsOpen || !RoomUI.IsMenuFree && !InRoom) return;
+            instance.Open(RoomUI.IsMenuFree);
             instance.settingsOnly = true;
             instance.ShowSettings();
         }

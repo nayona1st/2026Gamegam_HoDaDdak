@@ -8,10 +8,10 @@ namespace JHY
     /// </summary>
     public class LeafCursor : MonoBehaviour
     {
-        // 윈도우는 커서를 32칸으로 맞춰서 보여 주므로, 같은 크기의 판에 원래 크기 그대로 그려야 도트가 번지지 않는다.
+        // 윈도우는 커서를 32칸으로 맞춰서 보여 주므로, 같은 크기의 판에 꽉 차게 그려 둔다. 이보다 크면 도트가 번지거나 커서가 늦게 따라온다.
         private const int Size = 32;
         // 누르는 자리: 잎의 뾰족한 끝
-        private static readonly Vector2 Tip = new Vector2(5f, 1f);
+        private static readonly Vector2 Tip = new Vector2(6f, 1f);
 
         private static readonly Dictionary<char, Color32> Palette = new Dictionary<char, Color32>
         {
@@ -26,29 +26,38 @@ namespace JHY
 
         private static readonly string[] Rows =
         {
-            "....aa..............",
-            "...addaa............",
-            "..adffddaa..........",
-            ".adfffffddaa........",
-            ".adfffffffddaa......",
-            "adffffgggfffdda.....",
-            "adffffffggffffda....",
-            "adfffefffggffffda...",
-            "adfffeffffffggffda..",
-            "adffffeffffffgfffda.",
-            "adffffefffffffffffda",
-            "adfffffeffffffffffda",
-            "acefffffefffffffffda",
-            "aceffffffeffffffffda",
-            ".adeffffffeffffffda.",
-            ".aceeffffffeefffda..",
-            "..adeffffffffeebba..",
-            "..aceeefffffffbeeda.",
-            "...aceeeeeffcceeffda",
-            "....acdeeeecadefffda",
-            ".....aaccdca.adffda.",
-            ".......aaaa...adda..",
-            "...............aa...",
+            "......aa....................",
+            ".....addaa..................",
+            "....adddddaa................",
+            "...addffddddaa..............",
+            "..addfffffddddaa............",
+            "..adffffffffddddaa..........",
+            ".addffffffffffddddaa........",
+            "addffffffgggffffdddda.......",
+            "addfffffffgggfffffddda......",
+            "addfffffffffggffffffdda.....",
+            "addffffefffffggffffffdda....",
+            "addffffeeffffffffggfffdda...",
+            "addffffeeffffffffgggfffdda..",
+            "addfffffeeffffffffggffffdda.",
+            "addffffffefffffffffffffffdda",
+            "addffffffeeffffffffffffffdda",
+            "addfffffffeefffffffffffffdda",
+            "accefffffffeeffffffffffffdda",
+            "acceffffffffeefffffffffffdda",
+            ".aeeeffffffffeeffffffffffda.",
+            ".aedeeffffffffeeffffffffda..",
+            "..aceeeffffffffeeefffffdda..",
+            "..aeeeeffffffffffeeeebbba...",
+            "...adeeefffffffffffebebbba..",
+            "...acceeeeffffffffffbeeedda.",
+            "....acceeeeeefffffcceeefddda",
+            ".....acceeeeeeefcccdeefffdda",
+            "......acddeeeeeccacdeffffdda",
+            ".......aadcccdcca.addfffdda.",
+            ".........aacccaa...addddda..",
+            "...........aaa......addda...",
+            ".....................aaa....",
         };
 
         private Texture2D leaf;

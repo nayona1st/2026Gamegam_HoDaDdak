@@ -32,8 +32,8 @@ namespace JHY
         private const int BackOrder = 3, FrontOrder = 24;
         // 가장 멀리서 볼 때(TestCamera.wideSize)의 화면보다 조금 크게 잡는다(유닛).
         private const float ViewHeight = 38f;
-        // 판을 이만큼의 줄로 나눠서, 그려진 띠만 그래픽카드로 보낸다.
-        private const int BandRows = 64;
+        // 조각 하나를 그래픽카드로 보내기 전에 담는 곳
+        private static readonly Color32[] tilePixels = new Color32[PixelCanvas.TileSize * PixelCanvas.TileSize];
 
         private static readonly Color32 White = new Color32(255, 255, 255, 255), Yellow = new Color32(255, 222, 61, 255), Orange = new Color32(255, 128, 51, 255), Ember = new Color32(200, 70, 40, 255);
         private static readonly Color32 Smoke = new Color32(120, 96, 84, 255), SmokeShade = new Color32(78, 60, 54, 255);
@@ -58,8 +58,9 @@ namespace JHY
         private void Awake()
         {
             cam = Camera.main;
-            var height = Mathf.CeilToInt(ViewHeight * PixelCanvas.CellsPerUnit / BandRows) * BandRows;
-            var width = (int)(height * Mathf.Max(16f / 9f, cam.aspect));
+            const int tile = PixelCanvas.TileSize;
+            var height = Mathf.CeilToInt(ViewHeight * PixelCanvas.CellsPerUnit / tile) * tile;
+            var width = Mathf.CeilToInt(height * Mathf.Max(16f / 9f, cam.aspect) / tile) * tile;
             back = new PixelCanvas(width, height);
             front = new PixelCanvas(width, height);
             backViews = CreateViews("PixelBack", BackOrder);
@@ -79,17 +80,17 @@ namespace JHY
 
         private SpriteRenderer[] CreateViews(string label, int order)
         {
-            var views = new SpriteRenderer[back.Height / BandRows];
+            var views = new SpriteRenderer[back.Columns * back.Rows];
             for (var i = 0; i < views.Length; i++) views[i] = CreateView(label, order);
             return views;
         }
 
         private SpriteRenderer CreateView(string label, int order)
         {
-            var texture = new Texture2D(back.Width, BandRows, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = label };
+            var texture = new Texture2D(PixelCanvas.TileSize, PixelCanvas.TileSize, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = label };
             var view = new GameObject(label).AddComponent<SpriteRenderer>();
             view.transform.SetParent(transform, false);
-            view.sprite = Sprite.Create(texture, new Rect(0, 0, back.Width, BandRows), Vector2.zero, PixelCanvas.CellsPerUnit, 0, SpriteMeshType.FullRect);
+            view.sprite = Sprite.Create(texture, new Rect(0, 0, PixelCanvas.TileSize, PixelCanvas.TileSize), Vector2.zero, PixelCanvas.CellsPerUnit, 0, SpriteMeshType.FullRect);
             view.sortingOrder = order;
             view.enabled = false;
             return view;
@@ -143,12 +144,15 @@ namespace JHY
             for (var i = 0; i < views.Length; i++)
             {
                 var view = views[i];
-                var from = i * BandRows;
-                view.enabled = canvas.HasRows(from, BandRows);
-                if (!view.enabled) continue;
-                view.transform.position = canvas.Origin + Vector2.up * ((float)from / PixelCanvas.CellsPerUnit);
-                view.sprite.texture.SetPixelData(canvas.Pixels, 0, from * canvas.Width);
-                view.sprite.texture.Apply(false);
+                int column = i % canvas.Columns, row = i / canvas.Columns;
+                var visible = canvas.HasTile(column, row);
+                if (view.enabled != visible) view.enabled = visible;
+                if (!visible) continue;
+                view.transform.position = canvas.Origin + new Vector2(column, row) * ((float)PixelCanvas.TileSize / PixelCanvas.CellsPerUnit);
+                canvas.CopyTile(column, row, tilePixels);
+                var texture = view.sprite.texture;
+                texture.SetPixelData(tilePixels, 0);
+                texture.Apply(false);
             }
         }
 

@@ -78,7 +78,7 @@ namespace JHY
             Ability(Fast, EffectGroup.Attack, "그누구보다빠르게난남들과는다르게색다르게리듬을타는비트위의나그네", 80, "돌진 대기와 다시 때리는 시간 50% 감소", "비트 위의 나그네"),
             Ability(Shockwave, EffectGroup.Attack, "터질듯한 뿔???", 53, "맞히면 충격파가 퍼져 주변 상대에게 그 피해의 50%를 더 줌"),
             Ability(Stun, EffectGroup.Special, "내가 고자라니", 57, "맞은 상대가 0.1초 동안 더 못 움직임(스턴). 대신 내가 주는 피해 10% 감소"),
-            Ability(Laser, EffectGroup.Attack, "에네르기파", 20, "오른쪽 클릭을 6초 누르고 떼면 빛줄기 발사(피해 300). 모으는 동안 받는 피해와 넉백 2배"),
+            Ability(Laser, EffectGroup.Attack, "에네르기파", 200, "오른쪽 클릭을 6초 누르고 떼면 빛줄기 발사(피해 300). 모으는 동안 받는 피해 2배, 넉백 4배"),
             Ability(Trouble, EffectGroup.Attack, "트러블메이커", 80, "몸이 닿아 있는 상대에게 1초에 5씩 피해"),
             Ability(Lucky, EffectGroup.Special, "운수 좋은날", 7, "맞히면 0.05% 확률로 바로 점수를 얻고 판을 이김"),
             Ability(Alliance, EffectGroup.Special, "이번만 임시동맹이다", 133, "개인전에서 무작위 한 명과 동맹. 둘만 남으면 풀림(셋 이상일 때만)", "이번만 임시동맹"),

@@ -20,16 +20,16 @@ namespace JHY
         private const float QuietMusic = 0.4f, MusicFade = 0.6f, MusicCut = 0.12f;
         private const string Menu = "Bgm_Menu", Room = "Bgm_Room", Shop = "Bgm_Shop", Battle = "Bgm_Battle", Overtime = "Bgm_Overtime";
 
-        // 소리마다의 크기(0~1). 여기에 없으면 0.6이다. 싸울 때는 때리고 날아가는 소리가 가장 크고, 특성 소리는 그 뒤에 깔린다.
+        // 소리마다의 크기. 여기에 없으면 0.6이고, EffectVolume을 곱해서 1을 넘지 않게 1.25까지만 쓴다. 싸울 때는 때리고 날아가는 소리가 가장 크고, 특성 소리는 그 뒤에 깔린다.
         private static readonly Dictionary<string, float> Volumes = new Dictionary<string, float>
         {
-            { "Hit_Light", 0.7f }, { "Hit_Heavy", 0.95f }, { "Launch", 0.65f }, { "Clash", 0.5f }, { "Dash", 0.35f }, { "Jump", 0.22f }, { "Land", 0.3f }, { "Bounce", 0.5f },
-            { "KO_Fall", 0.9f }, { "Finish", 1f }, { "Doom", 0.9f },
-            { "Count", 0.6f }, { "Go", 0.8f }, { "Overtime", 0.75f }, { "Tick", 0.7f }, { "Drop", 0.55f },
+            { "Hit_Light", 0.7f }, { "Hit_Heavy", 1.1f }, { "Launch", 0.78f }, { "Clash", 0.6f }, { "Dash", 0.35f }, { "Jump", 0.22f }, { "Land", 0.3f }, { "Bounce", 0.58f },
+            { "KO_Fall", 1.08f }, { "Finish", 1.2f }, { "Doom", 1.08f },
+            { "Count", 0.6f }, { "Go", 0.9f }, { "Overtime", 0.85f }, { "Tick", 0.7f }, { "Drop", 0.55f },
             { "Win", 0.8f }, { "Lose", 0.7f }, { "PointWin", 0.85f }, { "PointLose", 0.85f }, { "FinalWin", 0.95f }, { "FinalLose", 0.8f },
             { "Ui_Click", 0.5f }, { "Ui_Hover", 0.18f }, { "Ui_Open", 0.4f }, { "Ui_Error", 0.3f }, { "Buy", 0.55f }, { "Sell", 0.55f }, { "Restock", 0.6f },
             { "Craft", 0.65f }, { "Attach", 0.5f }, { "Draw", 0.3f }, { "Ready", 0.6f }, { "Join", 0.5f }, { "Emote", 0.4f },
-            { "Taunt1", 0.8f }, { "Taunt2", 0.8f }, { "Taunt3", 0.8f }, { "Ally", 0.95f }, { "Revive", 0.45f }, { "Laser_Charge", 0.22f }, { "Laser_Full", 0.2f }, { "Laser_Ready", 0.3f }, { "Laser_Fire", 0.45f }, { "Explosion", 0.85f },
+            { "Taunt1", 0.8f }, { "Taunt2", 0.8f }, { "Taunt3", 0.8f }, { "Ally", 0.95f }, { "Revive", 0.45f }, { "Laser_Charge", 0.36f }, { "Laser_Full", 0.33f }, { "Laser_Ready", 0.4f }, { "Laser_Fire", 0.72f }, { "Explosion", 1f },
             { "Spray", 0.18f }, { "Shoot", 0.25f }, { "Fart", 0.25f }, { "Jackpot", 0.4f }, { "Wave", 0.25f }, { "Zap", 0.13f }, { "Coin", 0.4f }, { "Infect", 0.2f }, { "Jam", 0.3f }, { "Dodge", 0.25f },
         };
 

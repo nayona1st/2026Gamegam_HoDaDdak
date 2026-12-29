@@ -7,7 +7,7 @@ namespace JHY
     public static class GameVersion
     {
         /// <summary>통신으로 주고받는 구조(Rpc, BugState, BugBuild, PlayerState)나 맵의 판정을 바꾸면 1을 올린다.</summary>
-        private const int Protocol = 6;
+        private const int Protocol = 7;
 
         private static string text;
 

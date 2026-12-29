@@ -278,7 +278,7 @@ namespace JHY
         }
 
         // 특성으로 터지는 폭발은 탈락할 때의 폭발보다 작게 낸다.
-        private const float TraitBlast = 0.5f;
+        private const float TraitBlast = 0.6f;
 
         // 터진 곳은 화면 밖일 때가 많아서 가까운 화면 가장자리에서 터뜨린다.
         private void PlayExplosion(Vector2 at, int slot)
@@ -489,7 +489,7 @@ namespace JHY
             pixels.Play(PixelEffects.Kind.Thrust, at, direction, Color.white, power);
             shake = Mathf.Max(shake, 6f + 10f * power);
             if (mine && TestCamera.Instance != null) TestCamera.Instance.Kick(direction.normalized, 0.25f + 0.45f * power);
-            GameSound.Play("Dash", mine ? 1.3f : 0.8f, Mathf.Lerp(0.95f, 0.72f, power));
+            GameSound.Play("Dash", mine ? 1.6f : 1f, Mathf.Lerp(0.95f, 0.72f, power));
         }
 
         // 탄의 그림. 판정은 방장이 하고, 여기서는 같은 속도로 날아가는 모습만 보여 준다.

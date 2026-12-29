@@ -26,25 +26,45 @@ namespace JHY
         private readonly float[] crossings = new float[32];
         // 연기가 덮은 칸. 덩어리마다 전체를 훑지 않으려고 먼저 여기에 표시한다.
         private bool[] covered = Array.Empty<bool>();
-        // 그려진 줄의 범위. 지울 때 이만큼만 지운다.
-        private int firstRow = int.MaxValue, lastRow = -1;
+        /// <summary>판을 나눈 조각 한 변의 칸 수. 그려진 조각만 지우고, 그래픽카드로 보낸다.</summary>
+        public const int TileSize = 1 << TileShift;
+        private const int TileShift = 7;
+        /// <summary>가로와 세로의 조각 수.</summary>
+        public readonly int Columns, Rows;
+        private readonly bool[] touched;
 
-        /// <summary>from부터 count줄 안에 그려진 것이 있을 수 있는지.</summary>
-        public bool HasRows(int from, int count) => HasContent && firstRow < from + count && lastRow >= from;
+        /// <summary>이 조각에 그려진 것이 있는지.</summary>
+        public bool HasTile(int column, int row) => touched[row * Columns + column];
+
+        /// <summary>조각 하나를 TileSize x TileSize 크기의 배열에 옮긴다. 판의 크기가 조각의 배수일 때만 쓴다.</summary>
+        public void CopyTile(int column, int row, Color32[] to)
+        {
+            var from = (row * Width + column) << TileShift;
+            for (var y = 0; y < TileSize; y++) Array.Copy(Pixels, from + y * Width, to, y << TileShift, TileSize);
+        }
 
         public PixelCanvas(int width, int height)
         {
             Width = width;
             Height = height;
             Pixels = new Color32[width * height];
+            Columns = (width + TileSize - 1) >> TileShift;
+            Rows = (height + TileSize - 1) >> TileShift;
+            touched = new bool[Columns * Rows];
         }
 
         public void Clear()
         {
-            if (HasContent) Array.Clear(Pixels, firstRow * Width, (lastRow - firstRow + 1) * Width);
+            if (!HasContent) return;
             HasContent = false;
-            firstRow = int.MaxValue;
-            lastRow = -1;
+            for (var i = 0; i < touched.Length; i++)
+            {
+                if (!touched[i]) continue;
+                touched[i] = false;
+                int left = i % Columns << TileShift, bottom = i / Columns << TileShift;
+                var width = Mathf.Min(TileSize, Width - left);
+                for (int y = bottom, top = Mathf.Min(Height, bottom + TileSize); y < top; y++) Array.Clear(Pixels, y * Width + left, width);
+            }
         }
 
         public void CenterOn(Vector2 world)
@@ -63,8 +83,13 @@ namespace JHY
             int left = x * s, bottom = y * s;
             if (left < 0 || bottom < 0 || left + s > Width || bottom + s > Height) return;
             HasContent = true;
-            if (bottom < firstRow) firstRow = bottom;
-            if (bottom + s - 1 > lastRow) lastRow = bottom + s - 1;
+            touched[(bottom >> TileShift) * Columns + (left >> TileShift)] = true;
+            // 세 칸 이상을 묶으면 조각의 경계에 걸칠 수 있다.
+            if (s > 2)
+            {
+                int right = left + s - 1 >> TileShift, above = (bottom + s - 1 >> TileShift) * Columns;
+                touched[above + right] = touched[above + (left >> TileShift)] = touched[(bottom >> TileShift) * Columns + right] = true;
+            }
             var pixels = Pixels;
             for (var j = 0; j < s; j++)
             {

@@ -60,7 +60,7 @@ namespace JHY
         internal const float WaveRadius = 130f;
         private const float WaveRatio = 0.5f;
         // 에네르기파. 넉백은 이 속도로 부딪힌 것과 같다.
-        private const float LaserDamage = 300f, LaserImpact = 900f, LaserGrace = 0.15f;
+        private const float LaserDamage = 300f, LaserImpact = 900f, LaserKnockback = 1.6f, LaserGrace = 0.15f;
         // 꽉 모으는 시간, 쏜 뒤 다시 쓸 때까지의 시간, 쏘고 버티는 시간, 맞아서 끊긴 뒤 다시 모을 때까지의 시간, 빛이 보이는 시간
         internal const float LaserSeconds = 6f, LaserWaitSeconds = 10f, LaserFireSeconds = 0.8f, LaserShowSeconds = 1.55f;
         // 빛줄기의 반너비(유닛), 터지는 자리가 그보다 굵은 배수, 몸에서 쏘는 자리까지의 거리(유닛)
@@ -91,10 +91,12 @@ namespace JHY
         private const float LaunchDrag = 3f;
         // 시간이 다 되면 넉백에 이만큼을 더 곱한다.
         private const float OvertimeKnockback = 2f;
+        // 넉백이 이보다 세면 넘는 만큼을 더 키운다. 약한 공격은 그대로 두고, 센 공격일수록 확 멀리 날아가게 한다.
+        private const float StrongKnockback = 2000f, StrongBoost = 0.5f;
         // 이보다 빠른 만큼은 일부만 넉백이 된다. 아주 빠른 돌진 한 방에 바로 끝나지 않게 한다.
         private const float FastImpact = 1150f, FastImpactRatio = 0.2f;
         // 날아가는 속도와 조작할 수 없는 시간의 상한.
-        private const float MaxLaunch = 12000f, MaxStagger = 0.75f, StaggerSpeed = 9000f;
+        private const float MaxLaunch = 18000f, MaxStagger = 0.75f, StaggerSpeed = 9000f;
         // 무기끼리 부딪혔을 때 서로 밀려나는 속도
         private const float ClashPush = 800f, ClashLift = 260f;
         // 맞고 날아가다 섬이나 발판에 부딪히면 튕긴다: 이보다 느리게 부딪히면 튕기지 않고, 튕긴 뒤에는 속도가 이만큼 남는다.
@@ -801,7 +803,7 @@ namespace JHY
         }
 
         // 에네르기파: 땅에 서서 6초를 꽉 모은 뒤 손을 떼면 쏜다. 모으는 동안과 쏘는 동안에는 움직일 수 없다.
-        // 모으다 맞으면 두 배로 아프고 멀리 날아가지만, 버튼을 놓지 않으면 모은 힘은 그대로 남아서 착지한 뒤 이어서 모은다.
+        // 모으다 맞으면 두 배로 아프고 네 배로 날아가지만, 버튼을 놓지 않으면 모은 힘은 그대로 남아서 착지한 뒤 이어서 모은다.
         // 손님의 예측도 거치므로 결과가 입력과 상태만으로 정해져야 한다. 움직일 수 없으면 true.
         private bool Laser(TestBug u, bool can, float dt)
         {
@@ -858,7 +860,7 @@ namespace JHY
                     beam.Hit.Add(v);
                     if (Dodged(v, u)) continue;
                     var damage = LaserDamage * u.Stats.Laser * Taken(v) * Softness(v);
-                    var launch = Launch(u, v, damage, beam.Way, LaserImpact, 1f);
+                    var launch = Launch(u, v, damage, beam.Way, LaserImpact, LaserKnockback);
                     Hurt(v, u, damage, ToWorld(v.X, v.Y), new Vector2(launch.x, -launch.y) / PixelsPerUnit);
                     CheckDoom(u, v, new Vector2(v.X, v.Y));
                     hitStop = Mathf.Max(hitStop, 0.1f);
@@ -961,8 +963,9 @@ namespace JHY
         private static float Taken(TestBug v) =>
             v.Stats.DamageTaken * (1f + 0.04f * v.Stats.Justice * v.Landings) * Exposed(v);
 
-        // 에네르기파를 모으는 동안에는 받는 피해와 넉백이 두 배다.
+        // 에네르기파를 모으는 동안에는 받는 피해가 두 배, 넉백이 네 배다.
         private static float Exposed(TestBug v) => v.LaserCharge > 0f ? 2f : 1f;
+        private static float ExposedKnockback(TestBug v) => v.LaserCharge > 0f ? 4f : 1f;
 
         // 지금은 어떤 공격도 통하지 않는지.
         private static bool Untouchable(TestBug v) => v.SafeTimer > 0f || v.Stats.Ger && GuardActive;
@@ -1226,9 +1229,9 @@ namespace JHY
         private Vector2 Launch(TestBug u, TestBug v, float damage, Vector2 way, float speed, float scale)
         {
             var knockback = (KnockbackBase + KnockbackPerSpeed * Impact(speed)) * BugHealth.Knockback(v.Health.Percent.Value + damage)
-                * u.Stats.KnockbackDealt * v.Stats.KnockbackTaken * Exposed(v) * Comrade(u) * Comrade(v) * scale
+                * u.Stats.KnockbackDealt * v.Stats.KnockbackTaken * ExposedKnockback(v) * Comrade(u) * Comrade(v) * scale
                 * (fightTime > SuddenDeathTime ? OvertimeKnockback : 1f);
-            knockback = Mathf.Min(knockback, MaxLaunch);
+            knockback = Mathf.Min(knockback + Mathf.Max(0f, knockback - StrongKnockback) * StrongBoost, MaxLaunch);
             var launch = (way + new Vector2(0f, -0.45f)).normalized * knockback;
             v.Vx = launch.x;
             v.Vy = launch.y;

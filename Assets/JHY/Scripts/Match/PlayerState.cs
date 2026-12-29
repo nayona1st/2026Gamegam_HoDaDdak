@@ -73,6 +73,8 @@ namespace JHY
         // 점수가 날 때마다 주고받은 피해에서 이만큼을 코스트로 받고, 상대를 떨어뜨릴 때마다 더 받는다.
         private const float WinnerShare = 0.5f, LoserShare = 0.9f;
         private const int KillReward = 70;
+        // 위에서 정한 것을 모두 더한 뒤 이만큼만 준다.
+        private const float PayRate = 0.75f;
         // 상점을 처음 재입고하는 값. 같은 정비에서 다시 할 때마다 두 배가 된다.
         private const int RestockCost = 50;
 
@@ -92,7 +94,7 @@ namespace JHY
 
         /// <summary>점수가 났을 때 받는 코스트.</summary>
         /// <param name="damage">한 판에 가장 많이 준 피해와 가장 많이 맞은 피해의 합(%).</param>
-        public static int Reward(float damage, bool won, int kills) => Mathf.FloorToInt(damage * (won ? WinnerShare : LoserShare) + 0.5f) + KillReward * kills;
+        public static int Reward(float damage, bool won, int kills) => Mathf.FloorToInt((damage * (won ? WinnerShare : LoserShare) + KillReward * kills) * PayRate + 0.5f);
 
         public static string Name(MatchMode mode) => mode == MatchMode.Teams ? "2대2" : "개인전";
     }

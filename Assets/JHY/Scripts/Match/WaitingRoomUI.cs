@@ -53,6 +53,10 @@ namespace JHY
         private RectTransform window;
         private Vector2 windowHome;
         private float slide = 1f;
+        // 화면 오른쪽 아래의 설정 버튼. 창과 함께 올라온다.
+        private const float GearSize = 96f, GearIcon = 64f, GearMargin = 48f;
+        private static readonly Vector2 GearHome = new Vector2(-GearMargin - GearSize / 2f, GearMargin + GearSize / 2f);
+        private RectTransform gear;
         private bool atArena = true;
         private int shownPlayers;
 
@@ -66,6 +70,7 @@ namespace JHY
             windowHome = window.anchoredPosition;
             leaveTab.gameObject.SetActive(false);
             cornerLeave.SetActive(false);
+            CreateGear();
             PauseMenu.Create(GetComponentInParent<Canvas>().rootCanvas.transform);
             var content = names[0].transform.parent;
             EmoteBar.Create(content, content.Find("Footer").GetComponent<Image>().sprite, title, names);
@@ -94,7 +99,26 @@ namespace JHY
             slide = Mathf.Min(1f, slide + Mathf.Min(Time.deltaTime, 0.034f) / SlideSeconds);
             var left = 1f - slide;
             // 살짝 지나쳤다가 제자리로 온다.
-            window.anchoredPosition = windowHome + Vector2.down * (SlideFrom * left * left * (2.2f * left - 1.2f));
+            Slide(SlideFrom * left * left * (2.2f * left - 1.2f));
+        }
+
+        private void Slide(float down)
+        {
+            window.anchoredPosition = windowHome + Vector2.down * down;
+            gear.anchoredPosition = GearHome + Vector2.down * down;
+        }
+
+        private void CreateGear()
+        {
+            var button = PixelUI.NewButton(panel.transform.parent, GearHome, Vector2.one * GearSize, "", PixelUI.Gray, PauseMenu.OpenSettings);
+            gear = (RectTransform)button.transform;
+            gear.anchorMin = gear.anchorMax = new Vector2(1f, 0f);
+            gear.anchoredPosition = GearHome;
+            var icon = PixelUI.NewImage("Gear", gear, Vector2.zero, Vector2.one * GearIcon, PixelArt.Gear);
+            icon.type = Image.Type.Simple;
+            icon.color = PickColors.Ink;
+            icon.raycastTarget = false;
+            gear.gameObject.SetActive(false);
         }
 
         private void OnDestroy()
@@ -125,12 +149,13 @@ namespace JHY
             if (show && !panel.activeSelf)
             {
                 slide = 0f;
-                window.anchoredPosition = windowHome + Vector2.down * SlideFrom;
+                Slide(SlideFrom);
             }
             // 열려 있는 동안 사람이 늘면 알려 준다.
             if (show && panel.activeSelf && match.PlayerCount > shownPlayers) GameSound.Play("Join");
             shownPlayers = match.PlayerCount;
             panel.SetActive(show);
+            gear.gameObject.SetActive(show);
             if (!show) return;
 
             var teams = match.Mode == MatchMode.Teams;
@@ -171,7 +196,8 @@ namespace JHY
 
                 var canRemove = player.IsBot && match.IsServer;
                 readyButtons[i].interactable = i == me || canRemove;
-                PickColors.SetButton(readyButtons[i], player.Ready && !canRemove && i != me || i == me && !player.Ready ? buttonGreen : buttonGray);
+                // 누구의 화면에서든, 내 것이든 남의 것이든 준비한 사람이 초록색이다.
+                PickColors.SetButton(readyButtons[i], player.Ready && !canRemove ? buttonGreen : buttonGray);
                 readyTexts[i].text = canRemove ? "봇 빼기" : i == me ? player.Ready ? "준비취소" : "준비하기" : player.Ready ? "준비완료" : "준비 전";
             }
 
