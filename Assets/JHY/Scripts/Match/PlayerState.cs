@@ -25,6 +25,12 @@ namespace JHY
         public byte Points;
         /// <summary>지금까지 받은 코스트의 합.</summary>
         public int Budget;
+        /// <summary>이번 점수를 놓고 싸운 판들 가운데 상대에게 준 피해가 가장 컸던 판의 피해(%).</summary>
+        public float BestDamage;
+        /// <summary>지난번 점수가 났을 때 받은 코스트.</summary>
+        public int Reward;
+        /// <summary>이번 정비에서 상점을 재입고한 횟수.</summary>
+        public byte Restocks;
 
         public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
         {
@@ -38,11 +44,14 @@ namespace JHY
             serializer.SerializeValue(ref Rounds);
             serializer.SerializeValue(ref Points);
             serializer.SerializeValue(ref Budget);
+            serializer.SerializeValue(ref BestDamage);
+            serializer.SerializeValue(ref Reward);
+            serializer.SerializeValue(ref Restocks);
         }
 
         public bool Equals(PlayerState other) =>
             ClientId == other.ClientId && PlayerId == other.PlayerId && Name == other.Name && Team == other.Team && Ready == other.Ready && IsBot == other.IsBot && Connected == other.Connected &&
-            Rounds == other.Rounds && Points == other.Points && Budget == other.Budget;
+            Rounds == other.Rounds && Points == other.Points && Budget == other.Budget && BestDamage == other.BestDamage && Reward == other.Reward && Restocks == other.Restocks;
 
         public override bool Equals(object obj) => obj is PlayerState other && Equals(other);
         public override int GetHashCode() => ClientId.GetHashCode();
@@ -55,17 +64,30 @@ namespace JHY
         /// <summary>한 점을 얻는 데 필요한 판 수(3판 2선).</summary>
         public const int RoundsPerPoint = 2;
 
-        private const int StartCost = 100;
-        private const int CostGrowth = 20;
-        public const int LoserBonus = 50;
+        /// <summary>경기를 시작할 때 받는 코스트.</summary>
+        public const int StartCost = 100;
+        // 점수가 날 때마다 준 피해에서 이만큼을 코스트로 받는다.
+        private const float WinnerShare = 1f / 2f, LoserShare = 1f;
+        // 상점을 처음 재입고하는 값. 같은 정비에서 다시 할 때마다 두 배가 된다.
+        private const int RestockCost = 50;
+
+        /// <summary>싸우기 전에 3, 2, 1을 세는 시간.</summary>
+        public const float CountSeconds = 3f;
+
+        /// <summary>셈에 앞서 동맹 연출을 보여 주는 시간. 여러 쌍이어도 너무 길어지지 않게 한다.</summary>
+        public static float AllySceneSeconds(int pairs) => Mathf.Min(2.6f * pairs, 4.4f);
 
         public static int MinPlayers(MatchMode mode) => mode == MatchMode.Teams ? 4 : 2;
 
-        /// <summary>개인전은 셋부터 판이 길어지므로 2점만 얻으면 이긴다.</summary>
-        public static int PointsToFinish(MatchMode mode, int playerCount) => mode == MatchMode.Teams || playerCount <= 2 ? 3 : 2;
+        /// <summary>이만큼 점수를 얻으면 경기에서 이긴다. 모든 모드가 같다.</summary>
+        public const int PointsToFinish = 4;
 
-        /// <summary>정비 시간마다 받는 코스트. 0은 경기 시작, 1부터 재정비이며 갈수록 늘어난다.</summary>
-        public static int Income(int preparation) => StartCost + CostGrowth * preparation;
+        /// <summary>이번 정비에서 이미 restocks번 재입고했을 때, 다음 재입고의 값.</summary>
+        public static int RestockPrice(int restocks) => RestockCost << Mathf.Min(restocks, 10);
+
+        /// <summary>점수가 났을 때 받는 코스트.</summary>
+        /// <param name="damage">피해를 가장 많이 준 판의 피해(%).</param>
+        public static int Reward(float damage, bool won) => Mathf.RoundToInt(damage * (won ? WinnerShare : LoserShare));
 
         public static string Name(MatchMode mode) => mode == MatchMode.Teams ? "2대2" : "개인전";
     }

@@ -18,16 +18,18 @@ namespace JHY
         public float JumpFps = 20f;
         [Tooltip("돌진할 때 점프 그림의 몇 번째부터 보여 줄지(0부터).")]
         public int DashFrame;
+        [Tooltip("점프 그림이 끝나면 여기부터 되풀이한다(0부터). -1이면 마지막 그림에서 멈춘다.")]
+        public int AirLoopFrom = -1;
 
         [Header("크기와 위치")]
         [Tooltip("그림 몇 픽셀이 1유닛인지. 작을수록 크게 보인다.")]
         public float PixelsPerUnit = 60f;
         [Tooltip("그림에서 판정의 중심이 놓일 곳(0~1, 왼쪽 아래가 0). 발이 중심에서 0.46유닛 아래에 오게 맞춘다.")]
         public Vector2 Pivot = new Vector2(0.5f, 0.5f);
-        [Tooltip("파츠를 붙일 수 있는 몸의 절반 크기(1유닛 = 55).")]
-        public Vector2 BodyHalf = new Vector2(26f, 20f);
         [Tooltip("봇이 뿔을 그리기 시작하는 머리 앞쪽 위치(아래쪽이 +y).")]
         public Vector2 HornStart = new Vector2(20f, -4f);
+        [Tooltip("선택 카드에서 그림을 옮길 거리(화면 픽셀). 옆으로 긴 그림이 칸에서 삐져나올 때 쓴다.")]
+        public Vector2 CardOffset;
     }
 
     /// <summary>캐릭터 목록. Resources/Characters 에셋에 칸을 추가하면 선택 화면에도 늘어난다.</summary>

@@ -8,22 +8,37 @@ namespace JHY
     /// </summary>
     public class BotBrain
     {
-        // 숫자를 줄이면 반응이 빨라져서 강해진다.
-        private const float ReactMin = 0.12f, ReactMax = 0.28f;
-        private const float DashGapMin = 0.15f, DashGapMax = 0.7f;
-        // 조준이 빗나가는 정도(픽셀).
-        private const float AimError = 32f;
+        // 봇의 실력. 반응과 돌진 간격이 짧고 조준이 덜 빗나갈수록 강하다.
+        private class Skill
+        {
+            public float ReactMin, ReactMax, DashGapMin, DashGapMax;
+            /// <summary>조준이 빗나가는 정도(픽셀).</summary>
+            public float AimError;
+            /// <summary>상대가 움직일 자리를 내다보는 정도(0~1).</summary>
+            public float Foresight;
+            /// <summary>날아오는 돌진을 보고 피하는지.</summary>
+            public bool Dodges;
+        }
+
+        private static readonly Skill Normal = new Skill { ReactMin = 0.12f, ReactMax = 0.28f, DashGapMin = 0.15f, DashGapMax = 0.7f, AimError = 32f, Foresight = 0.7f };
+        private static readonly Skill Strongest = new Skill { ReactMin = 0.02f, ReactMax = 0.05f, DashGapMin = 0f, DashGapMax = 0.04f, AimError = 3f, Foresight = 1f, Dodges = true };
+
         private const float DashRange = 300f, DashTravel = 320f;
+        // 이 거리 안에서 나를 향해 돌진해 오면 피한다.
+        private const float DodgeRange = 240f;
         private const float EdgeMargin = 70f;
 
         private readonly TestBug bug;
+        private readonly Skill skill;
         private TestBug target;
         private Vector2 error, goal;
         private float thinkAt, dashAt, retreatUntil;
 
-        public BotBrain(TestBug owner)
+        /// <param name="strongest">아주 어려운 봇인지.</param>
+        public BotBrain(TestBug owner, bool strongest)
         {
             bug = owner;
+            skill = strongest ? Strongest : Normal;
             dashAt = Time.time + Random.Range(0.2f, 0.8f);
         }
 
@@ -38,11 +53,12 @@ namespace JHY
                 return;
             }
 
+            if (skill.Dodges && Dodge(island)) return;
             if (Time.time >= thinkAt)
             {
-                thinkAt = Time.time + Random.Range(ReactMin, ReactMax);
+                thinkAt = Time.time + Random.Range(skill.ReactMin, skill.ReactMax);
                 target = FindTarget();
-                error = Random.insideUnitCircle * AimError;
+                error = Random.insideUnitCircle * skill.AimError;
                 goal = Decide(island);
             }
             bug.Aim = TestArena.ToWorld(goal.x, goal.y);
@@ -66,6 +82,25 @@ namespace JHY
             dashAt = Time.time + 0.3f;
         }
 
+        // 나를 향해 돌진해 오는 상대가 있으면 섬 가운데 쪽 위로 비켜난다. 피하는 중이면 true.
+        private bool Dodge(Rect island)
+        {
+            foreach (var other in TestBug.BySlot)
+            {
+                if (other == null || other == bug || !other.IsSpawned || !other.Health.IsAlive || other.Dash <= 0f || TestArena.Friends(bug.Slot, other.Slot)) continue;
+                var gap = new Vector2(bug.X - other.X, bug.Y - other.Y);
+                var speed = new Vector2(other.Vx, other.Vy);
+                if (gap.magnitude > DodgeRange || Vector2.Dot(gap.normalized, speed.normalized) < 0.75f) continue;
+
+                var side = bug.X < island.center.x ? 1f : -1f;
+                var away = new Vector2(bug.X + side * 150f, bug.Y - 260f);
+                bug.Aim = TestArena.ToWorld(away.x, away.y);
+                if (CanDash && gap.magnitude < DodgeRange * 0.7f) bug.RequestDash(TestArena.ToWorld(away.x, away.y));
+                return true;
+            }
+            return false;
+        }
+
         // 가까운 상대를 고르되, 많이 맞아서 날리기 쉬운 상대를 조금 더 노린다.
         private TestBug FindTarget()
         {
@@ -74,7 +109,7 @@ namespace JHY
             foreach (var other in TestBug.BySlot)
             {
                 if (other == null || other == bug || !other.IsSpawned || !other.Health.IsAlive || other.IsReviving) continue;
-                if (MatchManager.Instance.SameTeam(bug.Slot, other.Slot)) continue;
+                if (TestArena.Friends(bug.Slot, other.Slot)) continue;
                 var score = Distance(other) - other.Health.Percent.Value * 1.5f - (other == target ? 80f : 0f);
                 if (score >= bestScore) continue;
                 bestScore = score;
@@ -113,18 +148,18 @@ namespace JHY
             // 빗나갔을 때 섬 밖으로 나가는 돌진은 하지 않는다.
             if (end < island.xMin - 40f || end > island.xMax + 40f) return;
             bug.RequestDash(TestArena.ToWorld(at.x, at.y));
-            dashAt = Time.time + Random.Range(DashGapMin, DashGapMax);
+            dashAt = Time.time + Random.Range(skill.DashGapMin, skill.DashGapMax);
         }
 
         // 도착할 때쯤 상대가 있을 자리
         private Vector2 Lead()
         {
-            var seconds = Mathf.Clamp(Distance(target) / 860f, 0f, 0.3f) * 0.7f;
+            var seconds = Mathf.Clamp(Distance(target) / 860f, 0f, 0.3f) * skill.Foresight;
             return new Vector2(target.X + target.Vx * seconds, target.Y + target.Vy * seconds);
         }
 
         private float Distance(TestBug other) => Vector2.Distance(new Vector2(bug.X, bug.Y), new Vector2(other.X, other.Y));
 
-        private bool CanDash => bug.Stagger <= 0f && (bug.Grounded ? bug.DashCooldown <= 0f : bug.AirDashes > 0 && bug.AirCooldown <= 0f);
+        private bool CanDash => bug.Stagger <= 0f && (bug.Grounded ? bug.DashCooldown <= 0f : !bug.Stats.NoAirDash && bug.AirDashes > 0 && bug.AirCooldown <= 0f);
     }
 }

@@ -4,15 +4,16 @@ using UnityEngine;
 namespace JHY
 {
     /// <summary>
-    /// 플레이어가 그린 그림. 이미지가 아니라 선의 좌표로 저장해서 전송량이 작다(최대 약 1.4KB).
+    /// 플레이어가 그린 그림. 이미지가 아니라 선의 좌표로 저장해서 전송량이 작다(최대 약 3.4KB).
     /// 좌표는 곤충이 가운데에 있는 그림판 전체를 0~255로 나눈 값이다.
     /// </summary>
     public class PartDrawing
     {
-        public const int MaxPoints = 600;
-        public const int MaxStrokes = 60;
+        public const int MaxPoints = 1500;
+        public const int MaxStrokes = 160;
         public const int MaxBytes = MaxPoints * 2 + MaxStrokes * 3;
-        public const int TextureSize = 384;
+        /// <summary>그림판 한 변의 픽셀 수. 전투 이펙트와 픽셀 크기가 같다(1유닛에 30칸).</summary>
+        public const int TextureSize = 120;
         /// <summary>그림판 한 변이 게임 안에서 차지하는 길이.</summary>
         public const float WorldSize = 4f;
 
@@ -20,8 +21,8 @@ namespace JHY
         public const float LocalSize = 220f;
         /// <summary>무기를 그릴 때 쓸 수 있는 잉크. 그린 선의 길이만큼 줄어든다.</summary>
         public const float InkBudget = 240f;
-        /// <summary>파츠 그림은 모양만 바꾸므로 넉넉하게 준다.</summary>
-        public const float PartInkBudget = 1500f;
+        /// <summary>캐릭터를 꾸미는 그림은 모양만 바꾸므로 넉넉하게 준다.</summary>
+        public const float SkinInkBudget = 4000f;
 
         /// <summary>저장된 0~255 좌표를 곤충 중심 기준 픽셀(아래쪽이 +y)로 바꾼다.</summary>
         public static Vector2 ToLocal(byte x, byte y) => new Vector2(x / 255f - 0.5f, 0.5f - y / 255f) * LocalSize;
@@ -42,8 +43,9 @@ namespace JHY
             }
         }
 
-        private const float OutlineRadius = 7.5f;
-        private const float InkRadius = 4.3f;
+        // 선의 굵기(픽셀). 테두리는 양쪽으로 한 칸씩 나온다.
+        private const float OutlineRadius = 2.45f;
+        private const float InkRadius = 1.45f;
 
         public static readonly Color32[] Palette =
         {
@@ -51,7 +53,7 @@ namespace JHY
             new Color32(122, 184, 46, 255), new Color32(77, 180, 230, 255), new Color32(150, 90, 200, 255), new Color32(255, 250, 240, 255),
         };
 
-        /// <summary>뿔 전용 색(빨강). 파츠에는 쓰지 않아서 공격하는 부분이 한눈에 구분된다.</summary>
+        /// <summary>뿔 전용 색(빨강). 꾸미는 그림에는 쓰지 않아서 공격하는 부분이 한눈에 구분된다.</summary>
         public const byte HornColor = 1;
         private const byte RedReplacement = 2;
 
@@ -131,24 +133,6 @@ namespace JHY
             return drawing;
         }
 
-        /// <summary>텍스처에서 그림이 있는 부분.</summary>
-        public Rect PixelBounds()
-        {
-            var min = new Vector2(TextureSize, TextureSize);
-            var max = Vector2.zero;
-            foreach (var stroke in Strokes)
-                for (var i = 0; i < stroke.Xy.Count; i += 2)
-                {
-                    var p = ToPixel(stroke.Xy, i);
-                    min = Vector2.Min(min, p);
-                    max = Vector2.Max(max, p);
-                }
-            var margin = Vector2.one * (OutlineRadius + 2f);
-            min = Vector2.Max(Vector2.zero, min - margin);
-            max = Vector2.Min(Vector2.one * TextureSize, max + margin);
-            return new Rect(min, max - min);
-        }
-
         /// <summary>뿔 그림을 읽는다. 어떤 색으로 그렸든 빨강이 된다.</summary>
         public static PartDrawing DecodeHorn(byte[] data)
         {
@@ -157,8 +141,8 @@ namespace JHY
             return drawing;
         }
 
-        /// <summary>파츠 그림을 읽는다. 빨강은 주황으로 바꾼다.</summary>
-        public static PartDrawing DecodePart(byte[] data)
+        /// <summary>꾸미는 그림을 읽는다. 빨강은 주황으로 바꾼다.</summary>
+        public static PartDrawing DecodeSkin(byte[] data)
         {
             var drawing = Decode(data);
             foreach (var stroke in drawing.Strokes)
@@ -168,29 +152,48 @@ namespace JHY
 
         public static Texture2D CreateTexture()
         {
-            return new Texture2D(TextureSize, TextureSize, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            return new Texture2D(TextureSize, TextureSize, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point };
         }
 
         public void Render(Texture2D texture)
+        {
+            texture.SetPixels32(Rasterize());
+            texture.Apply(false);
+        }
+
+        /// <summary>그림을 픽셀로 찍는다. 돌려준 배열은 다음 호출 때 다시 쓰인다.</summary>
+        public Color32[] Rasterize()
         {
             if (pixels == null) pixels = new Color32[TextureSize * TextureSize];
             System.Array.Clear(pixels, 0, pixels.Length);
             foreach (var stroke in Strokes) RenderStroke(stroke, OutlineRadius, Outline);
             foreach (var stroke in Strokes) RenderStroke(stroke, InkRadius, Palette[stroke.Color % Palette.Length]);
-            texture.SetPixels32(pixels);
-            texture.Apply(false);
+            return pixels;
+        }
+
+        /// <summary>
+        /// 마지막 선에 방금 더한 점까지만 이어서 찍는다. 테두리는 언제나 모든 선의 아래에 있으므로 빈 곳에만 칠하면
+        /// 처음부터 다시 찍은 것과 똑같다. 긴 그림을 그릴 때 매번 전부 다시 찍지 않게 한다.
+        /// </summary>
+        public static void RenderTail(Color32[] target, Stroke stroke)
+        {
+            var xy = stroke.Xy;
+            var to = ToPixel(xy, xy.Count - 2);
+            var from = xy.Count >= 4 ? ToPixel(xy, xy.Count - 4) : to;
+            RenderSegment(target, from, to, OutlineRadius, Outline, true);
+            RenderSegment(target, from, to, InkRadius, Palette[stroke.Color % Palette.Length], false);
         }
 
         private static void RenderStroke(Stroke stroke, float radius, Color32 color)
         {
             var xy = stroke.Xy;
-            if (xy.Count == 2) RenderSegment(ToPixel(xy, 0), ToPixel(xy, 0), radius, color);
-            for (var i = 2; i < xy.Count; i += 2) RenderSegment(ToPixel(xy, i - 2), ToPixel(xy, i), radius, color);
+            if (xy.Count == 2) RenderSegment(pixels, ToPixel(xy, 0), ToPixel(xy, 0), radius, color, false);
+            for (var i = 2; i < xy.Count; i += 2) RenderSegment(pixels, ToPixel(xy, i - 2), ToPixel(xy, i), radius, color, false);
         }
 
         private static Vector2 ToPixel(List<byte> xy, int i) => new Vector2(xy[i], xy[i + 1]) * ((TextureSize - 1) / 255f);
 
-        private static void RenderSegment(Vector2 a, Vector2 b, float radius, Color32 color)
+        private static void RenderSegment(Color32[] target, Vector2 a, Vector2 b, float radius, Color32 color, bool onlyEmpty)
         {
             var x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x) - radius - 1f));
             var x1 = Mathf.Min(TextureSize - 1, Mathf.CeilToInt(Mathf.Max(a.x, b.x) + radius + 1f));
@@ -205,18 +208,9 @@ namespace JHY
                 float px = x - a.x, py = y - a.y;
                 var t = lengthSq > 0f ? Mathf.Clamp01((px * dx + py * dy) / lengthSq) : 0f;
                 float ex = px - dx * t, ey = py - dy * t;
-                var alpha = Mathf.Clamp01(radius - Mathf.Sqrt(ex * ex + ey * ey) + 0.5f);
-                if (alpha <= 0f) continue;
-
-                var index = y * TextureSize + x;
-                var under = pixels[index];
-                var underAlpha = under.a / 255f * (1f - alpha);
-                var outAlpha = alpha + underAlpha;
-                pixels[index] = new Color32(
-                    (byte)((color.r * alpha + under.r * underAlpha) / outAlpha),
-                    (byte)((color.g * alpha + under.g * underAlpha) / outAlpha),
-                    (byte)((color.b * alpha + under.b * underAlpha) / outAlpha),
-                    (byte)(outAlpha * 255f));
+                if (ex * ex + ey * ey > radius * radius) continue;
+                var at = y * TextureSize + x;
+                if (!onlyEmpty || target[at].a == 0) target[at] = color;
             }
         }
     }

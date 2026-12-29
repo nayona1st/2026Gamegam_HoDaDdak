@@ -19,12 +19,18 @@ namespace JHY
         public byte Color { get; set; }
         public bool Locked { get; set; }
         public float InkBudget { get; set; } = PartDrawing.InkBudget;
-        public float InkLeft => Mathf.Max(0f, InkBudget - Drawing.Length);
+        public float InkLeft => Mathf.Max(0f, InkBudget - used);
 
         private RawImage image;
         private Texture2D texture;
         private PartDrawing.Stroke current;
-        private bool dirty = true;
+        // 화면에 보이는 그림. 선을 긋는 동안에는 늘어난 부분만 여기에 더 찍는다.
+        private readonly Color32[] pixels = new Color32[PartDrawing.TextureSize * PartDrawing.TextureSize];
+        // 처음부터 다시 찍어야 하는지, 텍스처에 올릴 것이 있는지
+        private bool stale = true, changed;
+        // 쓴 잉크와 점의 수. 매번 모든 점을 세지 않게 기억해 둔다.
+        private float used;
+        private int points;
 
         private void Awake()
         {
@@ -39,16 +45,34 @@ namespace JHY
 
         private void LateUpdate()
         {
-            if (!dirty) return;
-            dirty = false;
-            Drawing.Render(texture);
+            if (!stale && !changed) return;
+            if (stale) Drawing.Rasterize().CopyTo(pixels, 0);
+            stale = changed = false;
+            texture.SetPixels32(pixels);
+            texture.Apply(false);
         }
 
         public void Load(byte[] data)
         {
             Drawing = PartDrawing.Decode(data);
             current = null;
-            dirty = true;
+            Measure();
+            stale = true;
+        }
+
+        private void Measure()
+        {
+            used = Drawing.Length;
+            points = Drawing.PointCount;
+        }
+
+        /// <summary>그림에 다른 그림을 더한다. 자리가 모자라면 더하지 않고 false를 돌려준다.</summary>
+        public bool Add(PartDrawing other)
+        {
+            if (Locked || points + other.PointCount > PartDrawing.MaxPoints || Drawing.Strokes.Count + other.Strokes.Count > PartDrawing.MaxStrokes || other.Length > InkLeft) return false;
+            Drawing.Strokes.AddRange(other.Strokes);
+            Commit();
+            return true;
         }
 
         public void Undo()
@@ -68,9 +92,10 @@ namespace JHY
         public void OnPointerDown(PointerEventData e)
         {
             if (Locked || current != null || e.button != PointerEventData.InputButton.Left) return;
-            if (Drawing.Strokes.Count >= PartDrawing.MaxStrokes || Drawing.PointCount >= PartDrawing.MaxPoints || InkLeft < 8f) return;
+            if (Drawing.Strokes.Count >= PartDrawing.MaxStrokes || points >= PartDrawing.MaxPoints || InkLeft < 8f) return;
             current = new PartDrawing.Stroke { Color = Color };
             Drawing.Strokes.Add(current);
+            used = Drawing.Length;
             AddPoint(e);
         }
 
@@ -82,13 +107,20 @@ namespace JHY
         public void OnPointerUp(PointerEventData e)
         {
             if (current == null || e.button != PointerEventData.InputButton.Left) return;
-            Commit();
+            Finish();
         }
 
+        // 이미 그려 둔 선을 넣거나 뺐을 때. 처음부터 다시 찍는다.
         private void Commit()
         {
+            stale = true;
+            Finish();
+        }
+
+        private void Finish()
+        {
             current = null;
-            dirty = true;
+            Measure();
             Edited?.Invoke();
         }
 
@@ -101,7 +133,7 @@ namespace JHY
 
             var xy = current.Xy;
             if (xy.Count >= 2 && Vector2.Distance(p, new Vector2(xy[xy.Count - 2], xy[xy.Count - 1])) < MinStep) return;
-            if (Drawing.PointCount >= PartDrawing.MaxPoints) return;
+            if (points >= PartDrawing.MaxPoints) return;
             if (xy.Count >= 2)
             {
                 // 잉크가 모자라면 남은 만큼만 그린다.
@@ -113,7 +145,11 @@ namespace JHY
             }
             xy.Add((byte)p.x);
             xy.Add((byte)p.y);
-            dirty = true;
+            points++;
+            if (xy.Count >= 4) used += Vector2.Distance(PartDrawing.ToLocal(xy[xy.Count - 4], xy[xy.Count - 3]), PartDrawing.ToLocal(xy[xy.Count - 2], xy[xy.Count - 1]));
+            if (!stale) PartDrawing.RenderTail(pixels, current);
+            changed = true;
+            GameSound.Hold("Draw", 0.12f);
         }
     }
 }

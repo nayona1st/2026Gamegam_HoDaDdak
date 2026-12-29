@@ -22,12 +22,26 @@ namespace JHY
             input.text = Nickname.Saved;
             message.text = $"최대 {Nickname.MaxLength}글자";
             gameObject.SetActive(true);
+            GameSound.Play("Ui_Open");
             input.ActivateInputField();
         }
 
         private void Awake()
         {
             confirmButton.onClick.AddListener(Confirm);
+
+            // 다른 창과 같은 그림을 입힌다.
+            var panel = confirmButton.transform.parent.GetComponent<Image>();
+            panel.sprite = PixelUI.Frame;
+            panel.type = Image.Type.Sliced;
+            panel.color = Color.white;
+            panel.rectTransform.sizeDelta = new Vector2(752f, 512f);
+            transform.Find("Frame").gameObject.SetActive(false);
+            panel.transform.Find("Title").GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, 176f);
+            message.rectTransform.anchoredPosition = new Vector2(0f, -48f);
+            PixelUI.Restyle(input, panel.transform, new Vector2(0f, 48f), new Vector2(576f, 96f));
+            PixelUI.Restyle(cancelButton, PixelUI.Gray, "취소", new Vector2(-152f, -152f), new Vector2(272f, 96f));
+            PixelUI.Restyle(confirmButton, PixelUI.Green, "확인", new Vector2(152f, -152f), new Vector2(272f, 96f));
             cancelButton.onClick.AddListener(() => gameObject.SetActive(false));
             input.onSubmit.AddListener(_ => Confirm());
         }
@@ -38,6 +52,7 @@ namespace JHY
             if (nickname.Length == 0)
             {
                 message.text = "닉네임을 입력해 주세요";
+                GameSound.Play("Ui_Error");
                 input.ActivateInputField();
                 return;
             }

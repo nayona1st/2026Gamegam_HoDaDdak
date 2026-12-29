@@ -34,6 +34,7 @@ namespace JHY
         {
             var build = match.MyBuild;
             build.Character = (byte)index;
+            build.Skin = CharacterSkins.Get(index);
             match.MyBuild = build;
             CharacterDatabase.Saved = build.Character;
             Refresh();

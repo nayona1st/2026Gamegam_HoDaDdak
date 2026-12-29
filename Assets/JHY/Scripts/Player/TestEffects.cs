@@ -5,7 +5,7 @@ using UnityEngine.UI;
 
 namespace JHY
 {
-    public enum TestEffect : byte { Hit, Clash, Dash, KnockOut, Dodge, Shock, Weaken, Heal, Spray, Fall, Jump, Land, Shoot, Rero, Explode, Revive }
+    public enum TestEffect : byte { Hit, Clash, Dash, KnockOut, Dodge, Heal, Spray, Fall, Jump, Land, Shoot, Rero, Explode, Revive, Gas, Wave, Bomb, LaserCharge, Laser, Infect, Steal, SixSeven, Jam, Jackpot, Finish, Doom, Bounce }
 
     /// <summary>타격, 돌진, 점프, KO, 승리 연출과 소리. 계산에는 영향을 주지 않고 각자의 화면에서만 재생된다.</summary>
     public class TestEffects : MonoBehaviour
@@ -16,16 +16,16 @@ namespace JHY
             public Vector2 Velocity, Scale, EndScale;
             public Color Color;
             public float Life, MaxLife, Gravity, Drag, Spin;
+            /// <summary>흐려지지 않고 있다가 한 번에 사라진다.</summary>
+            public bool Solid;
         }
 
-        private class Shot { public Transform Body; public SpriteRenderer Sprite; public Vector2 Velocity; public float Life; public int Slot; }
+        private class Shot { public Transform Body; public Vector2 Velocity; public float Life; public int Slot; }
 
-        private const float ShotTrail = 0.4f;
-        private const int SampleRate = 44100;
         private const int MaxBits = 800;
 
         private static readonly Color Yellow = new Color(1f, 0.87f, 0.24f);
-        private static readonly Color Dust = new Color(0.95f, 0.9f, 0.8f, 0.85f);
+        private static readonly Color[] LaserColors = { new Color(0.3f, 0.66f, 1f), new Color(0.62f, 0.9f, 1f), Color.white };
         private static readonly Color[] Confetti =
         {
             new Color(1f, 0.55f, 0.2f), new Color(1f, 0.87f, 0.24f), new Color(0.5f, 0.85f, 0.4f), new Color(0.4f, 0.75f, 1f), new Color(0.8f, 0.5f, 1f),
@@ -42,11 +42,8 @@ namespace JHY
         [Tooltip("위와 아래의 검은 띠.")]
         [SerializeField] private RectTransform[] letterbox = new RectTransform[2];
 
-        [Header("입자 그림 (흰색)")]
-        [SerializeField] private Sprite square;
-        [SerializeField] private Sprite circle;
+        [Header("부활에 쓰는 매끈한 그림 (흰색)")]
         [SerializeField] private Sprite ring;
-        [SerializeField] private Sprite star;
         [SerializeField] private Sprite streak;
 
         [Header("소리 파일")]
@@ -59,12 +56,24 @@ namespace JHY
         private readonly List<Bit> bits = new List<Bit>();
         private readonly List<Shot> shots = new List<Shot>();
         private readonly Stack<SpriteRenderer> pool = new Stack<SpriteRenderer>();
-        private readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
         private AudioSource audioSource;
+        private PixelEffects pixels;
+        private ScreenBlur blur;
+        private FinishScene finish;
+        private AudioClip sixSevenClip;
+        private float sixSevenUntil;
         private Camera cam;
         private float shake, bars, confettiUntil, nextConfetti;
         private MatchPhase lastPhase;
+        // 시간 초과 안내를 보여 주는 시간과, 그 뒤에 흐려지며 사라지는 시간
+        private const float NoticeSeconds = 3f, NoticeFade = 0.8f;
+        private CanvasGroup noticeGroup;
+        private bool wasOvertime;
+        private float overtimeAt;
         private int lastCount;
+
+        /// <summary>시간 초과 안내가 떠 있는지. 같은 자리의 다른 안내가 비켜날 때 본다.</summary>
+        public bool ShowsOvertime => suddenDeathNotice.activeSelf;
 
         /// <summary>카메라가 더할 흔들림.</summary>
         public Vector2 ShakeOffset => Random.insideUnitCircle * (shake * 0.5f / 55f);
@@ -75,12 +84,25 @@ namespace JHY
             audioSource = gameObject.AddComponent<AudioSource>();
             audioSource.playOnAwake = false;
             cam = Camera.main;
+            pixels = gameObject.AddComponent<PixelEffects>();
+            blur = gameObject.AddComponent<ScreenBlur>();
+            finish = gameObject.AddComponent<FinishScene>();
+            StyleNotice(suddenDeathNotice.GetComponentInChildren<Text>(true));
+            noticeGroup = suddenDeathNotice.AddComponent<CanvasGroup>();
+            noticeGroup.blocksRaycasts = false;
+            sixSevenClip = Resources.Load<AudioClip>("67");
+        }
+
+        // 시간 초과 안내. 글꼴 대신 붓글씨 그림을 띄운다.
+        private static void StyleNotice(Text notice)
+        {
+            notice.enabled = false;
+            Lettering.Create(notice).Show("Overtime");
         }
 
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
-            foreach (var clip in clips.Values) Destroy(clip);
         }
 
         /// <param name="direction">날아가는 방향과 세기(초당 유닛). 없으면 0.</param>
@@ -94,62 +116,49 @@ namespace JHY
                     PlayHit(at, value, direction, slot, by);
                     break;
                 case TestEffect.Clash:
-                    Add(star, at, Vector2.zero, 0.14f, 1.3f, 0.5f, Color.white, spin: 200f, order: 24);
-                    Ring(at, 0.3f, 2.2f, 0.22f, Yellow);
-                    for (var i = 0; i < 12; i++) Spark(at, Random.insideUnitCircle.normalized, Random.Range(5f, 13f), Yellow);
+                    pixels.Play(PixelEffects.Kind.Clash, at, Vector2.zero, Yellow);
                     shake = Mathf.Max(shake, 4f);
-                    Sound("clash", 1900f, 1100f, 0.1f, false, 0.16f);
+                    GameSound.Play("Clash", 1f, GameSound.Vary);
                     break;
                 case TestEffect.Dash:
-                    Ring(at, 0.4f, 1.7f, 0.2f, new Color(1f, 1f, 1f, 0.7f));
-                    for (var i = 0; i < 7; i++)
-                    {
-                        var back = -direction.normalized + Random.insideUnitCircle * 0.5f;
-                        Puff(at + back * 0.3f, back * Random.Range(1.5f, 4f), Random.Range(0.25f, 0.45f), Dust);
-                    }
-                    Sound("dash", 260f, 700f, 0.12f, true, 0.05f);
+                    pixels.Play(PixelEffects.Kind.Dash, at, direction, Color.white);
+                    GameSound.Play("Dash", mine ? 1f : 0.6f, GameSound.Vary);
                     break;
                 case TestEffect.Jump:
-                    for (var i = 0; i < 4; i++) Puff(at + Vector2.down * 0.45f, new Vector2(Random.Range(-2.2f, 2.2f), Random.Range(0f, 0.8f)), Random.Range(0.14f, 0.26f), Dust);
-                    if (mine) Sound("jump", 220f, 420f, 0.07f, false, 0.05f);
+                    pixels.Play(PixelEffects.Kind.Jump, at + Vector2.down * 0.43f, Vector2.zero, Color.white);
+                    if (mine) GameSound.Play("Jump", 1f, GameSound.Vary);
                     break;
                 case TestEffect.Land:
-                    for (var i = 0; i < 8; i++) Puff(at + Vector2.down * 0.45f, new Vector2((i % 2 == 0 ? 1f : -1f) * Random.Range(1.5f, 4.5f), Random.Range(0.1f, 1f)), Random.Range(0.18f, 0.36f), Dust);
-                    if (mine) Sound("land", 130f, 60f, 0.08f, false, 0.1f);
+                    pixels.Play(PixelEffects.Kind.Land, at + Vector2.down * 0.43f, Vector2.zero, Color.white);
+                    if (mine) GameSound.Play("Land", 1f, GameSound.Vary);
+                    break;
+                case TestEffect.Bounce:
+                    pixels.Play(PixelEffects.Kind.Land, at + Vector2.down * 0.43f, Vector2.zero, Color.white);
+                    GameSound.Play("Bounce", mine ? 1f : 0.7f, GameSound.Vary);
                     break;
                 case TestEffect.KnockOut:
                     BigFinish(at, slot, value > 0f);
                     // 여럿이 싸우는 중이면 남은 사람의 시야를 가리지 않도록 확대하지 않는다.
                     if (camera != null && value > 0f) camera.Focus(at, 0.75f, 3.4f);
-                    Sound("ko", 160f, 30f, 0.7f, true, 0.2f);
+                    GameSound.Play("Explosion", 0.6f);
                     break;
                 case TestEffect.Fall:
                     PlayFall(at, slot);
                     break;
                 case TestEffect.Dodge:
-                    // 내가 피했거나, 내 공격이 빗나갔을 때만 글자로 알려 준다.
-                    if (mine || by == MatchManager.Instance.LocalSlot) text.ShowOnce(slot, at + Vector2.up * 0.7f, "회피!", new Color(0.55f, 0.9f, 0.5f), 46);
-                    Ring(at, 0.8f, 1.5f, 0.25f, new Color(0.55f, 0.9f, 0.5f));
-                    Sound("dodge", 400f, 900f, 0.12f, false, 0.12f);
-                    break;
-                case TestEffect.Shock:
-                    // 상태는 이름표 옆의 아이콘(MatchUI)으로 보여 준다.
-                    for (var i = 0; i < 10; i++) Spark(at, Random.insideUnitCircle.normalized, Random.Range(3f, 8f), Yellow);
-                    break;
-                case TestEffect.Weaken:
-                    Ring(at, 0.5f, 1.5f, 0.3f, new Color(0.6f, 0.85f, 0.95f));
+                    // 잔상은 곤충(TestBug)이 직접 남긴다.
+                    GameSound.Play("Dodge", 1f, GameSound.Vary);
                     break;
                 case TestEffect.Heal:
-                    if (mine && value >= 2f) text.ShowOnce(slot, at + Vector2.up * 0.9f, $"-{value:0.#}%", new Color(0.4f, 0.85f, 0.45f), 36);
-                    for (var i = 0; i < 6; i++) Add(circle, at + Random.insideUnitCircle * 0.5f, Vector2.up * Random.Range(1f, 2.5f), 0.6f, 0.2f, 0f, new Color(0.5f, 0.95f, 0.5f), order: 21);
+                    pixels.Play(PixelEffects.Kind.Heal, at, Vector2.zero, Color.white);
                     break;
                 case TestEffect.Spray:
-                    SprayMist(at, value);
-                    Sound("spray", 3200f, 2400f, 0.09f, true, 0.02f);
+                    pixels.Play(PixelEffects.Kind.Spray, at, new Vector2(Mathf.Cos(value), Mathf.Sin(value)), Color.white);
+                    GameSound.Play("Spray", 1f, 1f, 0.95f);
                     break;
                 case TestEffect.Shoot:
                     AddShot(at, direction, slot);
-                    Sound("shoot", 1500f, 500f, 0.06f, true, 0.06f);
+                    GameSound.Play("Shoot", 1f, GameSound.Vary);
                     break;
                 case TestEffect.Rero:
                     if (reroClip != null) audioSource.PlayOneShot(reroClip, 0.9f);
@@ -157,9 +166,65 @@ namespace JHY
                 case TestEffect.Explode:
                     PlayExplosion(at, slot);
                     break;
+                case TestEffect.Gas:
+                    pixels.Play(PixelEffects.Kind.Gas, at, new Vector2(Mathf.Cos(value), Mathf.Sin(value)), Color.white);
+                    GameSound.Play("Fart", 1f, Random.Range(0.85f, 1.15f), 0.5f);
+                    break;
+                case TestEffect.Wave:
+                    pixels.Play(PixelEffects.Kind.Wave, at, Vector2.zero, PlayerColors.Get(slot));
+                    GameSound.Play("Wave");
+                    break;
+                case TestEffect.Bomb:
+                    pixels.Play(PixelEffects.Kind.Explode, at, Vector2.zero, PlayerColors.Get(slot));
+                    // 범위 피해가 있는 폭발은 퍼지는 고리로 범위를 보여 준다.
+                    if (value > 0f) pixels.Play(PixelEffects.Kind.Wave, at, Vector2.zero, Yellow, 1f);
+                    shake = 24f;
+                    GameSound.Play("Explosion");
+                    break;
+                case TestEffect.LaserCharge:
+                    Charge(at, value);
+                    Charge(at, value);
+                    // 파일이 4초 동안 점점 커지므로, 모인 만큼의 자리에서 시작한다. 맞아서 끊기면 소리도 멎는다.
+                    GameSound.Hold("Laser_Charge", 0.25f, value * 4f);
+                    break;
+                case TestEffect.Laser:
+                    PlayLaser(at, value);
+                    break;
+                case TestEffect.Infect:
+                    pixels.Play(PixelEffects.Kind.Germ, at, Vector2.zero, Color.white);
+                    GameSound.Play("Infect", 1f, GameSound.Vary);
+                    break;
+                case TestEffect.Steal:
+                    if (mine) GameSound.Play("Coin", 1f, GameSound.Vary);
+                    break;
+                case TestEffect.SixSeven:
+                    // 원본이 아주 크게 녹음돼 있어서 줄이고, 자주 맞혀도 겹쳐 울리지 않게 끝난 뒤에 다시 낸다.
+                    if (sixSevenClip == null || Time.time < sixSevenUntil) break;
+                    sixSevenUntil = Time.time + sixSevenClip.length;
+                    audioSource.PlayOneShot(sixSevenClip, 0.35f);
+                    break;
+                case TestEffect.Finish:
+                    TestArena.Instance.Freeze(FinishScene.Seconds);
+                    finish.Play(at, direction, slot);
+                    Flash(new Color(1f, 0.98f, 0.9f, 0.85f));
+                    shake = 0f;
+                    GameSound.Play("Finish");
+                    break;
+                case TestEffect.Doom:
+                    PlayDoom(at, direction, slot);
+                    break;
+                case TestEffect.Jackpot:
+                    pixels.Play(PixelEffects.Kind.KnockOut, at, Vector2.zero, Yellow);
+                    GameSound.Play("Jackpot");
+                    break;
+                case TestEffect.Jam:
+                    blur.Add(slot, Mathf.RoundToInt(value));
+                    GameSound.Play("Jam");
+                    break;
                 case TestEffect.Revive:
                     reviveScene.Play(slot, at, value);
-                    Sound("rise", 60f, 210f, 0.9f, false, 0.4f);
+                    // 땅이 울리다가 1.15초에 튀어나오는 소리라서, 곤충이 나타나는 때에 맞춰 늦게 낸다.
+                    GameSound.Play("Revive", delay: Mathf.Max(0f, value - 1.15f));
                     break;
             }
         }
@@ -169,7 +234,6 @@ namespace JHY
         {
             reviveScene.Arrive(slot);
             var purple = new Color(0.85f, 0.65f, 1f);
-            text.Show(at + new Vector2(2.6f, 0.35f), "부활!", new Color(0.89f, 0.77f, 1f), 80);
             for (var i = 0; i < 3; i++) Ring(at, 0.8f, 5f + i * 3.5f, 0.55f + i * 0.12f, i == 0 ? Color.white : purple);
             for (var i = 0; i < 44; i++)
                 Spark(at, Random.insideUnitCircle.normalized, Random.Range(6f, 20f), i % 3 == 0 ? Yellow : i % 3 == 1 ? Color.white : purple);
@@ -179,8 +243,6 @@ namespace JHY
             Flash(new Color(0.94f, 0.84f, 1f, 0.5f));
             shake = Mathf.Max(shake, 9f);
             if (TestCamera.Instance != null) TestCamera.Instance.Punch(0.5f);
-            Sound("revive", 420f, 1300f, 0.45f, false, 0.2f);
-            Sound("boom", 95f, 32f, 0.28f, false, 0.25f);
         }
 
         private void PlayHit(Vector2 at, float damage, Vector2 direction, int slot, int by)
@@ -192,17 +254,15 @@ namespace JHY
             var speed = direction.magnitude;
             if (speed < 0.1f)
             {
-                for (var i = 0; i < 3; i++) Spark(at, Random.insideUnitCircle.normalized, 3f, PlayerColors.Get(slot));
+                pixels.Play(PixelEffects.Kind.Scratch, at, Random.insideUnitCircle, PlayerColors.Get(slot));
                 return;
             }
 
-            var power = Mathf.Clamp01(speed / 15f);
+            var power = Mathf.Clamp01(speed / 37f);
             var forward = direction / speed;
-            Add(star, at, Vector2.zero, 0.1f + 0.06f * power, 1.4f + 1.6f * power, 0.6f, Color.white, spin: 260f, order: 25);
-            Add(circle, at, Vector2.zero, 0.12f, 0.9f + power, 0.2f, new Color(1f, 0.95f, 0.7f, 0.9f), order: 24);
-            Ring(at, 0.4f, 2f + 2.6f * power, 0.28f, strong ? Yellow : Color.white);
-            for (var i = 0; i < 8 + (int)(14 * power); i++)
-                Spark(at, (forward + Random.insideUnitCircle * 0.8f).normalized, Random.Range(5f, 9f + 12f * power), i % 3 == 0 ? Color.white : i % 3 == 1 ? Yellow : PlayerColors.Get(slot));
+            pixels.Play(PixelEffects.Kind.Hit, at, forward, PlayerColors.Get(slot), power);
+            pixels.Play(PixelEffects.Kind.Blow, at, forward, PlayerColors.Get(slot), power);
+            if (power > 0.35f) GameSound.Play("Launch", 0.5f + 0.5f * power, GameSound.Vary);
 
             shake = Mathf.Max(shake, 4f + 8f * power);
             var camera = TestCamera.Instance;
@@ -212,8 +272,8 @@ namespace JHY
                 if (strong || power > 0.6f) camera.Punch(0.4f + 0.6f * power);
             }
             if (power > 0.75f) Flash(new Color(1f, 1f, 1f, 0.22f));
-            Sound("hit", 200f, 55f, 0.11f, true, 0.08f + 0.05f * power);
-            if (power > 0.5f) Sound("boom", 95f, 32f, 0.28f, false, 0.3f * power);
+            var heavy = strong || power > 0.5f;
+            GameSound.Play(heavy ? "Hit_Heavy" : "Hit_Light", heavy ? 0.7f + 0.3f * power : 0.7f + 0.6f * power, GameSound.Vary);
         }
 
         // 터진 곳은 화면 밖일 때가 많아서 가까운 화면 가장자리에서 터뜨린다.
@@ -221,40 +281,89 @@ namespace JHY
         {
             var view = cam.WorldToViewportPoint(at);
             Vector2 edge = cam.ViewportToWorldPoint(new Vector3(Mathf.Clamp(view.x, 0.1f, 0.9f), Mathf.Clamp(view.y, 0.2f, 0.85f), view.z));
-            text.Show(edge + Vector2.up, "펑!!", new Color(1f, 0.5f, 0.2f), 110);
-            Add(star, edge, Vector2.zero, 0.3f, 6f, 1f, new Color(1f, 0.75f, 0.3f), spin: 160f, order: 27);
-            Ring(edge, 0.5f, 11f, 0.5f, new Color(1f, 0.5f, 0.2f));
-            Ring(edge, 0.3f, 7f, 0.4f, Yellow);
-            for (var i = 0; i < 44; i++) Spark(edge, Random.insideUnitCircle.normalized, Random.Range(8f, 26f), i % 2 == 0 ? PlayerColors.Get(slot) : Yellow);
-            for (var i = 0; i < 16; i++) Puff(edge, Random.insideUnitCircle * 8f, Random.Range(0.6f, 1.3f), new Color(0.45f, 0.35f, 0.3f, 0.9f));
+            pixels.Play(PixelEffects.Kind.Explode, edge, Vector2.zero, PlayerColors.Get(slot));
             shake = 24f;
-            Sound("boom", 95f, 32f, 0.28f, false, 0.45f);
-            Sound("ko", 160f, 30f, 0.7f, true, 0.2f);
+            GameSound.Play("Explosion");
         }
+
+        // 에네르기파: 화면을 다 덮는 굵은 빛줄기. 네모난 띠를 겹쳐서 픽셀 그림처럼 보이게 하고, 두 번에 걸쳐 가늘어진다.
+        private void PlayLaser(Vector2 at, float angle)
+        {
+            const float length = 70f;
+            var way = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            for (var i = 0; i < LaserColors.Length; i++)
+            {
+                var thick = 26f - 7f * i;
+                for (var step = 0; step < 3; step++)
+                {
+                    // 먼저 사라지는 굵은 것 밑에 가는 것이 남아서 뚝뚝 줄어든다.
+                    var bit = Add(PixelArt.Square, at, Vector2.zero, 0.3f + 0.12f * step, PixelCanvas.CellsPerUnit, PixelCanvas.CellsPerUnit, LaserColors[i],
+                        order: 25, scaleX: length, scaleY: thick * (1f - 0.36f * step), angle: angle * Mathf.Rad2Deg);
+                    if (bit == null) continue;
+                    bit.Solid = true;
+                    bit.Sprite.sortingOrder = 25 + i;
+                }
+            }
+            Flash(new Color(1f, 1f, 1f, 0.8f));
+            shake = 30f;
+            if (TestCamera.Instance != null) TestCamera.Instance.Kick(way, 1f);
+            GameSound.Play("Laser_Fire");
+        }
+
+        /// <summary>멈춰 있던 피니쉬가 풀려서 날아가기 시작할 때.</summary>
+        public void ReleaseFinish(Vector2 at, Vector2 way)
+        {
+            Flash(new Color(1f, 1f, 1f, 0.75f));
+            pixels.Play(PixelEffects.Kind.KnockOut, at, way, Yellow, 1f);
+            pixels.Play(PixelEffects.Kind.Wave, at, Vector2.zero, Color.white, 1f);
+            shake = 26f;
+            if (TestCamera.Instance != null) TestCamera.Instance.Kick(way, 1.2f);
+            GameSound.Play("Explosion");
+            GameSound.Play("Launch");
+        }
+
+        // 판은 안 끝나지만 돌아올 수 없는 한 방. 싸움을 끊지 않게 멈추지 않고, 크게 터지면서 날아간다.
+        private void PlayDoom(Vector2 at, Vector2 direction, int slot)
+        {
+            var way = direction.normalized;
+            pixels.Play(PixelEffects.Kind.KnockOut, at, way, PlayerColors.Get(slot), 1f);
+            pixels.Play(PixelEffects.Kind.Explode, at, Vector2.zero, PlayerColors.Get(slot));
+            pixels.Play(PixelEffects.Kind.Wave, at, Vector2.zero, Color.white, 1f);
+            Flash(new Color(1f, 1f, 1f, 0.4f));
+            shake = Mathf.Max(shake, 22f);
+            if (TestCamera.Instance != null)
+            {
+                TestCamera.Instance.Kick(way, 1.2f);
+                TestCamera.Instance.Punch(1f);
+            }
+            GameSound.Play("Doom");
+        }
+
+        /// <summary>돌아올 수 없이 날아가는 곤충의 굵은 꼬리.</summary>
+        public void CometTrail(Vector2 at, Vector2 way, int slot) => pixels.Play(PixelEffects.Kind.Comet, at, way, PlayerColors.Get(slot));
 
         private void PlayFall(Vector2 at, int slot)
         {
-            // 떨어진 곳은 대개 화면 밖이므로 가장 가까운 화면 가장자리에 표시한다.
+            // 떨어진 곳은 대개 화면 밖이므로 가장 가까운 화면 가장자리에서 터뜨린다.
             var view = cam.WorldToViewportPoint(at);
-            Vector2 edge = cam.ViewportToWorldPoint(new Vector3(Mathf.Clamp(view.x, 0.06f, 0.94f), Mathf.Clamp(view.y, 0.16f, 0.9f), view.z));
+            Vector2 edge = cam.ViewportToWorldPoint(new Vector3(Mathf.Clamp01(view.x), Mathf.Clamp01(view.y), view.z));
             Vector2 center = cam.ViewportToWorldPoint(new Vector3(0.5f, 0.55f, view.z));
             var inward = (center - edge).normalized;
 
-            text.Show(edge + inward * 1.2f, "추락!", Yellow, 96);
-            // 떨어진 쪽에서 화면 안으로 빛기둥이 솟는다.
-            for (var i = 0; i < 46; i++)
+            // 시작점을 화면 밖에 두어 빛줄기의 끝이 잘려 보이지 않게 한다. 한번 터지면 카메라가 움직여도 맵의 그 자리에 남는다.
+            // 판을 끝내는 한 방이었으면 훨씬 굵은 빛기둥이 솟는다.
+            var bug = TestBug.BySlot[slot];
+            var finishing = bug != null && bug.IsFinished;
+            pixels.Play(finishing ? PixelEffects.Kind.Beam : PixelEffects.Kind.Fall, edge - inward * 0.6f, inward, PlayerColors.Get(slot));
+            Flash(new Color(1f, 1f, 1f, finishing ? 0.7f : 0.45f));
+            shake = finishing ? 30f : 20f;
+            if (TestCamera.Instance != null)
             {
-                var direction = (inward + Random.insideUnitCircle * 0.28f).normalized;
-                Add(streak, edge + Random.insideUnitCircle * 0.6f, direction * Random.Range(10f, 30f), Random.Range(0.3f, 0.75f), 1f, 0f,
-                    i % 3 == 0 ? Color.white : i % 3 == 1 ? Yellow : PlayerColors.Get(slot), drag: 2.5f, order: 26, scaleX: Random.Range(1.2f, 2.6f), scaleY: 0.35f, angle: Angle(direction));
+                TestCamera.Instance.Kick(-inward, 1f);
+                TestCamera.Instance.Linger(edge, inward, 0.5f);
             }
-            Ring(edge, 1f, 8f, 0.5f, PlayerColors.Get(slot));
-            Ring(edge, 0.5f, 5f, 0.35f, Color.white);
-            Flash(new Color(1f, 1f, 1f, 0.45f));
-            shake = 20f;
-            if (TestCamera.Instance != null) TestCamera.Instance.Kick(-inward, 1f);
-            Sound("fall", 700f, 60f, 0.6f, false, 0.25f);
-            Sound("boom", 95f, 32f, 0.28f, false, 0.35f);
+            // 이미 화면 밖으로 나간 뒤라서 앞의 떨어지는 소리는 조금만 들려준다.
+            GameSound.Play("KO_Fall", from: 0.4f);
         }
 
         private void BigFinish(Vector2 at, int slot, bool last)
@@ -262,21 +371,20 @@ namespace JHY
             Flash(new Color(1f, 1f, 1f, last ? 0.6f : 0.25f));
             shake = 20f;
             if (TestCamera.Instance != null) TestCamera.Instance.Punch(1f);
-            Add(star, at, Vector2.zero, 0.35f, 5f, 1f, Color.white, spin: 120f, order: 25);
-            Ring(at, 0.5f, 7f, 0.45f, Color.white);
-            Ring(at, 0.3f, 4.5f, 0.6f, PlayerColors.Get(slot));
-            for (var i = 0; i < 40; i++) Spark(at, Random.insideUnitCircle.normalized, Random.Range(6f, 22f), i % 2 == 0 ? PlayerColors.Get(slot) : Yellow);
-            for (var i = 0; i < 12; i++) Puff(at, Random.insideUnitCircle * 5f, Random.Range(0.5f, 1f), Dust);
+            pixels.Play(PixelEffects.Kind.KnockOut, at, Vector2.zero, PlayerColors.Get(slot), last ? 1f : 0f);
         }
 
         // ---------- 곤충이 직접 부르는 것 ----------
 
-        /// <summary>돌진 잔상 한 장.</summary>
-        public void Ghost(SpriteRenderer source, Color tint)
+        /// <summary>곤충의 지금 자세를 한 가지 색으로 잠깐 남긴다.</summary>
+        /// <param name="dotted">점무늬로 만든 그림. 없으면 원래 그림을 옅게 남긴다.</param>
+        public void Ghost(SpriteRenderer source, Sprite dotted, Color tint, float seconds)
         {
             if (source.sprite == null) return;
-            var bit = Add(source.sprite, source.transform.position, Vector2.zero, 0.24f, 1f, 1f, tint, order: source.sortingOrder - 20);
+            if (dotted == null) tint.a = 0.35f;
+            var bit = Add(dotted != null ? dotted : source.sprite, source.transform.position, Vector2.zero, seconds, 1f, 1f, tint, order: source.sortingOrder - 20);
             if (bit == null) return;
+            bit.Solid = true;
             bit.Scale = bit.EndScale = source.transform.lossyScale;
             // 좌우로 뒤집힌 상태의 각도까지 그대로 옮긴다.
             bit.Sprite.transform.rotation = source.transform.rotation;
@@ -286,10 +394,8 @@ namespace JHY
         /// <summary>돌진의 힘을 모으는 동안 주변의 빛이 몸으로 모여든다.</summary>
         public void Charge(Vector2 at, float ratio)
         {
-            var from = Random.insideUnitCircle.normalized * Random.Range(1f, 1.7f);
-            var color = Color.Lerp(Color.white, ratio >= 1f ? new Color(1f, 0.55f, 0.15f) : Yellow, ratio);
-            Add(streak, at + from, -from * 5f, 0.18f, 1f, 0.2f, color, order: 21, scaleX: 0.5f + ratio * 0.5f, scaleY: 0.25f, angle: Angle(from));
-            if (ratio >= 1f) Ring(at, 0.9f, 1.3f, 0.12f, color);
+            var from = Random.insideUnitCircle;
+            pixels.Play(PixelEffects.Kind.Charge, at, from, ratio >= 1f ? new Color(1f, 0.55f, 0.15f) : ratio > 0.5f ? Yellow : Color.white, ratio);
         }
 
         // 탄의 그림. 판정은 방장이 하고, 여기서는 같은 속도로 날아가는 모습만 보여 준다.
@@ -298,18 +404,17 @@ namespace JHY
             var body = new GameObject("Shot").AddComponent<SpriteRenderer>();
             body.transform.SetParent(transform, false);
             body.transform.position = at;
-            body.transform.localScale = Vector3.one * 0.28f;
-            body.sprite = circle;
+            body.sprite = PixelArt.Bullet;
             body.sortingOrder = 19;
-            var trail = body.gameObject.AddComponent<TrailRenderer>();
-            trail.sharedMaterial = body.sharedMaterial;
-            trail.time = ShotTrail;
-            trail.startWidth = 0.2f;
-            trail.endWidth = 0f;
-            trail.startColor = Color.white;
-            trail.endColor = new Color(1f, 1f, 1f, 0f);
-            trail.sortingOrder = 18;
-            shots.Add(new Shot { Body = body.transform, Sprite = body, Velocity = velocity, Life = 2f, Slot = slot });
+            // 0.4초 동안 남는 하얀 꼬리
+            var tail = body.gameObject.AddComponent<TrailRenderer>();
+            tail.sharedMaterial = body.sharedMaterial;
+            tail.time = 0.4f;
+            tail.startWidth = 4f / PixelCanvas.CellsPerUnit;
+            tail.endWidth = 1f / PixelCanvas.CellsPerUnit;
+            tail.startColor = tail.endColor = Color.white;
+            tail.sortingOrder = 18;
+            shots.Add(new Shot { Body = body.transform, Velocity = velocity, Life = 2f, Slot = slot });
         }
 
         private void UpdateShots(float dt)
@@ -324,43 +429,29 @@ namespace JHY
                 for (var k = 0; k < TestBug.BySlot.Length && !stop; k++)
                 {
                     var bug = TestBug.BySlot[k];
-                    stop = bug != null && bug.IsSpawned && bug.Health.IsAlive && bug.Slot != shot.Slot && !match.SameTeam(bug.Slot, shot.Slot)
+                    stop = bug != null && bug.IsSpawned && bug.Health.IsAlive && bug.Slot != shot.Slot && !TestArena.Friends(bug.Slot, shot.Slot)
                         && Vector2.Distance(bug.transform.position, shot.Body.position) < 0.62f;
                 }
                 if (!stop) continue;
-                shot.Sprite.enabled = false;
-                Destroy(shot.Body.gameObject, ShotTrail);
+                Destroy(shot.Body.gameObject);
                 shots.RemoveAt(i);
             }
         }
 
-        /// <summary>세게 날아가는 곤충의 꼬리 연기.</summary>
-        public void LaunchTrail(Vector2 at, int slot)
-        {
-            Puff(at + Random.insideUnitCircle * 0.15f, Random.insideUnitCircle * 0.5f, Random.Range(0.35f, 0.6f), Dust);
-            Add(circle, at, Vector2.zero, 0.3f, 0.45f, 0f, PlayerColors.Get(slot), order: 3);
-        }
+        /// <summary>맞고 날아가는 곤충의 꼬리.</summary>
+        /// <param name="strength">날아가는 빠르기(0~1). 빠를수록 굵다.</param>
+        public void LaunchTrail(Vector2 at, Vector2 way, int slot, float strength) => pixels.Play(PixelEffects.Kind.Launch, at, way, PlayerColors.Get(slot), strength);
+
+        /// <summary>꼬리 사이사이에 피어오르는 큰 먼지.</summary>
+        public void LaunchDust(Vector2 at) => pixels.Play(PixelEffects.Kind.Trail, at, Vector2.zero, new Color(0.95f, 0.9f, 0.8f), 1f);
 
         // ---------- 입자 ----------
 
         private void Spark(Vector2 at, Vector2 direction, float speed, Color color) =>
             Add(streak, at, direction * speed, Random.Range(0.18f, 0.42f), 1f, 0f, color, gravity: 6f, drag: 3f, order: 23, scaleX: 0.3f + speed * 0.05f, scaleY: 0.3f, angle: Angle(direction));
 
-        private void Puff(Vector2 at, Vector2 velocity, float size, Color color) =>
-            Add(circle, at, velocity, Random.Range(0.25f, 0.5f), size * 0.6f, size * 1.4f, color, drag: 4f, order: 3);
-
         private void Ring(Vector2 at, float from, float to, float life, Color color) =>
             Add(ring, at, Vector2.zero, life, from, to, color, order: 22);
-
-        private void SprayMist(Vector2 at, float angle)
-        {
-            for (var i = 0; i < 7; i++)
-            {
-                var direction = angle + Random.Range(-0.45f, 0.45f);
-                Add(circle, at + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * 0.6f, new Vector2(Mathf.Cos(direction), Mathf.Sin(direction)) * Random.Range(9f, 14f),
-                    0.36f, 0.25f, 0.9f, new Color(0.6f, 0.9f, 0.85f, 0.6f), drag: 1.5f, order: 20);
-            }
-        }
 
         private static float Angle(Vector2 v) => Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
 
@@ -423,7 +514,7 @@ namespace JHY
                 item.localScale = Vector2.Lerp(b.Scale, b.EndScale, 1f - (1f - t) * (1f - t));
                 if (b.Spin != 0f) item.Rotate(0f, 0f, b.Spin * dt);
                 var color = b.Color;
-                color.a *= 1f - t * t;
+                if (!b.Solid) color.a *= 1f - t * t;
                 b.Sprite.color = color;
             }
         }
@@ -441,7 +532,7 @@ namespace JHY
                 {
                     Flash(new Color(1f, 1f, 1f, 0.35f));
                     if (TestCamera.Instance != null) TestCamera.Instance.Punch(0.8f);
-                    Sound("go", 880f, 870f, 0.35f, true, 0.06f);
+                    GameSound.Play("Go");
                 }
                 if (phase == MatchPhase.RoundEnd && match.PointScored) confettiUntil = Time.time + 2f;
                 lastPhase = phase;
@@ -451,7 +542,7 @@ namespace JHY
             if (phase == MatchPhase.Countdown)
             {
                 var count = Mathf.CeilToInt(match.PhaseTimeLeft);
-                if (count != lastCount && count > 0) Sound("count", 440f, 435f, 0.12f, true, 0.05f);
+                if (count != lastCount && count > 0 && count <= MatchRules.CountSeconds) GameSound.Play("Count");
                 lastCount = count;
             }
 
@@ -461,8 +552,9 @@ namespace JHY
                 for (var i = 0; i < 4; i++)
                 {
                     Vector2 top = cam.ViewportToWorldPoint(new Vector3(Random.value, 1.05f, -cam.transform.position.z));
-                    Add(square, top, new Vector2(Random.Range(-1.5f, 1.5f), Random.Range(-4f, -1f)), Random.Range(1.2f, 2f), 1f, 1f,
-                        Confetti[Random.Range(0, Confetti.Length)], gravity: 2.5f, drag: 0.6f, spin: Random.Range(-500f, 500f), order: 27, scaleX: 0.12f, scaleY: 0.22f);
+                    var bit = Add(PixelArt.Square, top, new Vector2(Random.Range(-1.5f, 1.5f), Random.Range(-4f, -1f)), Random.Range(1.2f, 2f), 1f, 1f,
+                        Confetti[Random.Range(0, Confetti.Length)], gravity: 2.5f, drag: 0.6f, order: 27, scaleX: Random.Range(3, 6), scaleY: Random.Range(3, 6));
+                    if (bit != null) bit.Solid = true;
                 }
             }
 
@@ -470,8 +562,8 @@ namespace JHY
             bars = Mathf.MoveTowards(bars, showBars ? 1f : 0f, Time.deltaTime * 5f);
             foreach (var bar in letterbox) bar.localScale = new Vector3(1f, Mathf.SmoothStep(0f, 1f, bars), 1f);
 
-            suddenDeathNotice.SetActive(TestArena.SuddenDeath);
-            cursor.gameObject.SetActive(fighting && Mouse.current != null);
+            ShowOvertime(TestArena.SuddenDeath);
+            cursor.gameObject.SetActive(fighting && !PauseMenu.IsOpen && Mouse.current != null);
             if (!cursor.gameObject.activeSelf) return;
             cursor.position = Mouse.current.position.ReadValue();
             var mine = TestBug.Mine;
@@ -481,30 +573,57 @@ namespace JHY
             cursor.localScale = Vector3.one * (ready >= 1f ? 1f + 0.06f * Mathf.Sin(Time.time * 9f) : 0.85f);
         }
 
+        // 시간 초과가 되면 잠깐 알리고 사라진다. 넉백 2배는 판이 끝날 때까지 이어진다.
+        private void ShowOvertime(bool overtime)
+        {
+            if (overtime && !wasOvertime)
+            {
+                overtimeAt = Time.time;
+                GameSound.Play("Overtime");
+            }
+            wasOvertime = overtime;
+            var left = overtime ? 1f - Mathf.Clamp01((Time.time - overtimeAt - NoticeSeconds) / NoticeFade) : 0f;
+            suddenDeathNotice.SetActive(left > 0f);
+            noticeGroup.alpha = left;
+        }
+
         private void Flash(Color color)
         {
             if (color.a > flash.color.a) flash.color = color;
         }
 
-        // 소리 파일 없이 짧은 효과음을 만든다.
-        private void Sound(string key, float from, float to, float seconds, bool isSquare, float volume)
+        /// <summary>동맹이 된 둘이 서로에게 달려가기 시작할 때.</summary>
+        public void AllyRun() => GameSound.Play("Launch");
+
+        /// <summary>동맹이 된 둘이 등을 맞대고 부딪힌 순간.</summary>
+        public void AllyMeet(Vector2 at)
         {
-            if (!clips.TryGetValue(key, out var clip))
-            {
-                var samples = new float[(int)(SampleRate * seconds)];
-                var phase = 0f;
-                for (var i = 0; i < samples.Length; i++)
-                {
-                    var t = (float)i / samples.Length;
-                    phase += from * Mathf.Pow(to / from, t) / SampleRate;
-                    var wave = Mathf.Sin(phase * Mathf.PI * 2f);
-                    samples[i] = (isSquare ? Mathf.Sign(wave) : wave) * Mathf.Pow(0.02f, t);
-                }
-                clip = AudioClip.Create(key, samples.Length, 1, SampleRate, false);
-                clip.SetData(samples, 0);
-                clips[key] = clip;
-            }
-            audioSource.PlayOneShot(clip, volume);
+            Flash(new Color(1f, 0.97f, 0.86f, 0.6f));
+            shake = Mathf.Max(shake, 16f);
+            pixels.Play(PixelEffects.Kind.KnockOut, at + Vector2.up * 0.15f, Vector2.zero, Yellow, 0f);
+            for (var i = -1; i <= 1; i += 2)
+                for (var k = 1; k <= 3; k++) pixels.Play(PixelEffects.Kind.Land, at + new Vector2(i * 0.7f * k, -0.4f), Vector2.zero, Color.white);
+            GameSound.Play("Ally");
         }
+
+        /// <summary>카메라가 메뉴에서 맵으로 내려가기 시작할 때.</summary>
+        public void StartDrop() => GameSound.Play("Drop");
+
+        /// <summary>카메라가 맵에 도착했을 때. 바닥에서 먼지가 인다.</summary>
+        public void LandDrop(float groundY)
+        {
+            for (var i = -3; i <= 3; i++) pixels.Play(PixelEffects.Kind.Land, new Vector2(i * 2.6f, groundY), Vector2.zero, Color.white);
+            shake = Mathf.Max(shake, 9f);
+            GameSound.Play("Land", 1.6f, 0.7f);
+        }
+
+        /// <summary>이모티콘이 튀어나올 때. 종류마다 높이가 조금씩 다르다.</summary>
+        public void Emote(int id) => GameSound.Play("Emote", 1f, 0.8f + 0.07f * id);
+
+        /// <summary>이모티콘이 하나씩 펼쳐질 때의 짧은 소리. 뒤로 갈수록 높아진다.</summary>
+        public void Flick(int order) => GameSound.Play("Ui_Hover", 1.5f, 1f + 0.08f * order, 0f);
+
+        /// <summary>소리 크기를 바꿀 때 들려주는 짧은 소리.</summary>
+        public void Beep() => GameSound.Play("Count");
     }
 }

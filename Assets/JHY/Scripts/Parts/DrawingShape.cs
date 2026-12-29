@@ -30,6 +30,27 @@ namespace JHY
             return shape;
         }
 
+        /// <summary>크기를 바꿔서 옮긴 뿔.</summary>
+        public DrawingShape Moved(Vector2 at, float size)
+        {
+            var shape = new DrawingShape { Length = Length, Spikes = Spikes };
+            foreach (var p in Points)
+            {
+                shape.Points.Add(at + p * size);
+                shape.Reach = Mathf.Max(shape.Reach, (at + p * size).magnitude - BodyRadius);
+            }
+            return shape;
+        }
+
+        /// <summary>'폭탄달린 가지'의 뿔. 가지의 시작점이 (0,0)이고, Resources/BombBranch 그림과 모양이 같다.</summary>
+        public static DrawingShape BombBranch() => new DrawingShape(PartDrawing.FromLines(PartDrawing.HornColor,
+            new float[] { 2, 2, 16, -5, 34, -7, 52, -3, 66, -6 },
+            new float[] { 66, -6, 74, -17, 88, -19, 98, -12, 100, -5, 96, 4, 84, 9, 72, 5, 66, -6 }));
+
+        /// <summary>뿔을 붙이는 머리 앞쪽을 그대로 두고 크기를 바꿀 때의 자리.</summary>
+        public static Vector2 HornPlace(int character, bool bomb, float size) =>
+            CharacterDatabase.Get(character).HornStart * (bomb ? 1f : 1f - size);
+
         public DrawingShape(PartDrawing drawing)
         {
             Length = drawing.Length;

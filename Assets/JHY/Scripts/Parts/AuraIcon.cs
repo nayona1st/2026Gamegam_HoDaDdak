@@ -3,7 +3,7 @@ using UnityEngine.UI;
 
 namespace JHY
 {
-    /// <summary>특별한 파츠의 아이콘 뒤에 깔리는 반투명한 오라. 빛살이 돌고 색이 천천히 바뀐다.</summary>
+    /// <summary>특별한 특성의 아이콘 뒤에 깔리는 반투명한 오라. 빛살이 돌고 색이 천천히 바뀐다.</summary>
     public class AuraIcon : MonoBehaviour
     {
         private const int Size = 128;

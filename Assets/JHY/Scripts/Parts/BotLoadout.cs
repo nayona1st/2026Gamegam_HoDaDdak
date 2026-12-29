@@ -3,10 +3,19 @@ using UnityEngine;
 
 namespace JHY
 {
-    /// <summary>봇의 이름, 뿔, 파츠. 사람과 같은 가격과 효과 횟수 규칙을 지킨다.</summary>
+    /// <summary>봇의 이름, 뿔, 그림, 특성. 사람과 같은 가격으로 산다.</summary>
     public static class BotLoadout
     {
-        private static readonly string[] Names = { "장수봇", "사슴봇", "말벌봇", "무당봇", "사마귀봇", "매미봇" };
+        /// <summary>이 이름이 나온 봇은 아주 어렵게 싸운다(BotBrain).</summary>
+        public const string StrongestName = "최강의 봇";
+
+        // 노션 기획서의 '봇 이름 목록'
+        private static readonly string[] Names =
+        {
+            "모데카이저", "립버전 1.16.1", "무당벌래", "여행자", "방랑자", "준장님", "선생님", "사령관", "박사", "함장", "탐정", "관리자", "트레이너",
+            "지피티", "제미나이", "클로드", StrongestName, "조커", "키위새", "장수풍댕이", "갈구리무늬꽃수레밤나비", "고운점박이푸른부전나비", "메타몽", "늅",
+            "봇1", "봇2", "봇3", "호넷", "저글링", "히드라리스크",
+        };
 
         // 아래쪽이 +y. 뿔은 머리 앞쪽이 (20,-4)인 것으로 보고 잉크 제한(240) 안에서 그렸다.
         private static readonly float[][][] Horns =
@@ -16,26 +25,13 @@ namespace JHY
             new[] { new float[] { 20, -4, 36, -18, 52, -2, 68, -18, 84, -4, 98, -14 } },
         };
 
-        private static readonly CraftedPart[] Parts =
+        // 봇이 제대로 쓸 수 있는 특성만 산다.
+        private static readonly byte[] Traits =
         {
-            Part(0, new byte[] { EffectDatabase.Tough20, EffectDatabase.Armor, EffectDatabase.Heavy },
-                new float[] { -30, -4, -24, -22, -8, -32, 10, -30, 22, -16 }, new float[] { -14, -28, -10, -10 }, new float[] { 4, -30, 6, -12 }),
-            Part(5, new byte[] { EffectDatabase.MoveSpeed, EffectDatabase.Jump, EffectDatabase.DashSpeed },
-                new float[] { -6, -18, -30, -58, -46, -50, -36, -26, -6, -18 }, new float[] { 2, -20, -8, -62, 8, -58, 10, -34, 2, -20 }),
-            Part(2, new byte[] { EffectDatabase.Attack2, EffectDatabase.DashCooldown, EffectDatabase.Push },
-                new float[] { -24, 6, -44, 0, -50, -18, -40, -30 }, new float[] { -48, -24, -40, -38, -32, -24 }),
-            Part(3, new byte[] { EffectDatabase.Attack5, EffectDatabase.Push, EffectDatabase.DashSpeed },
-                new float[] { -20, -16, -26, -40, -10, -22 }, new float[] { -8, -22, -4, -46, 4, -22 }),
-            Part(4, new byte[] { EffectDatabase.Electric, EffectDatabase.Attack2, EffectDatabase.Taunt },
-                new float[] { -4, -20, -16, -36, -2, -38, -14, -60 }),
-            Part(6, new byte[] { EffectDatabase.Poop, EffectDatabase.DashCooldown, EffectDatabase.Jump },
-                new float[] { -26, 8, -42, 14, -56, 6, -46, -4, -30, 0 }),
-            Part(7, new byte[] { EffectDatabase.Spray, EffectDatabase.Tough20, EffectDatabase.Armor },
-                new float[] { -28, -2, -52, -10, -54, -26, -34, -24, -26, -10 }),
-            Part(0, new byte[] { EffectDatabase.LifeSteal, EffectDatabase.Attack5, EffectDatabase.Heavy },
-                new float[] { -10, 16, -16, 34, -4, 26, 4, 38, 10, 16 }),
-            Part(2, new byte[] { EffectDatabase.CounterCharge, EffectDatabase.Tough50, EffectDatabase.MoveSpeed },
-                new float[] { -22, -14, -34, -30, -20, -30, -30, -48 }),
+            EffectDatabase.Tough20, EffectDatabase.Tough50, EffectDatabase.Armor, EffectDatabase.Heavy, EffectDatabase.Fat, EffectDatabase.LifeSteal, EffectDatabase.MoveSpeed,
+            EffectDatabase.Jump, EffectDatabase.Swift, EffectDatabase.Attack2, EffectDatabase.Attack5, EffectDatabase.DashCooldown, EffectDatabase.Push, EffectDatabase.Electric,
+            EffectDatabase.Taunt, EffectDatabase.Poop, EffectDatabase.Spray, EffectDatabase.CounterCharge, EffectDatabase.Suplex, EffectDatabase.Diet, EffectDatabase.Rero,
+            EffectDatabase.Shockwave, EffectDatabase.Comrade, EffectDatabase.SixSeven, EffectDatabase.BigHorn, EffectDatabase.SweetPotato,
         };
 
         /// <summary>아직 아무도 안 쓰는 이름을 고른다.</summary>
@@ -47,21 +43,22 @@ namespace JHY
             return free.Count > 0 ? free[Random.Range(0, free.Count)] : "봇";
         }
 
-        /// <summary>남은 코스트로 살 수 있는 파츠를 무작위로 더 산다. 처음이면 캐릭터와 뿔을 고른다.</summary>
+        /// <summary>남은 코스트로 살 수 있는 특성을 무작위로 더 산다. 처음이면 캐릭터와 뿔, 그림을 고른다.</summary>
         public static BugBuild Upgrade(BugBuild build, int budget)
         {
             if (build.Weapon == null || build.Weapon.Length == 0)
             {
                 build.Character = (byte)Random.Range(0, CharacterDatabase.Count);
                 build.Weapon = DrawHorn(Horns[Random.Range(0, Horns.Length)], CharacterDatabase.Get(build.Character).HornStart);
+                var skin = PartPresets.Random(out _);
+                skin.Strokes.AddRange(PartPresets.Random(out _).Strokes);
+                build.Skin = skin.Encode();
             }
-            // 다른 컴퓨터에서 받은 구성에는 번호가 없다. 가진 파츠는 효과로 알아본다.
-            build.Ids = new int[build.PartCount];
 
-            var order = new List<CraftedPart>();
-            foreach (var part in Parts) order.Insert(Random.Range(0, order.Count + 1), part);
-            foreach (var part in order)
-                if (!Owns(build, part) && build.Remaining(budget) >= part.Cost) build = build.With(part);
+            var order = new List<byte>();
+            foreach (var trait in Traits) order.Insert(Random.Range(0, order.Count + 1), trait);
+            foreach (var trait in order)
+                if (build.IndexOf(trait) < 0 && build.Remaining(budget) >= EffectDatabase.Get(trait).Cost) build = build.With(trait);
             return build;
         }
 
@@ -81,19 +78,5 @@ namespace JHY
             }
             return PartDrawing.FromLines(PartDrawing.HornColor, moved).Encode();
         }
-
-        private static bool Owns(BugBuild build, CraftedPart part)
-        {
-            for (var i = 0; i < build.PartCount; i++)
-            {
-                var same = true;
-                foreach (var effect in part.Effects) same &= build.PartHas(i, effect);
-                if (same) return true;
-            }
-            return false;
-        }
-
-        private static CraftedPart Part(byte color, byte[] effects, params float[][] lines) =>
-            new CraftedPart { Name = "", Effects = effects, Drawing = PartDrawing.FromLines(color, lines).Encode() };
     }
 }

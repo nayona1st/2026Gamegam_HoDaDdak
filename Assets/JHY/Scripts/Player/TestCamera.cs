@@ -16,8 +16,10 @@ namespace JHY
         [Header("전투 중")]
         [Tooltip("작을수록 가까이 본다.")]
         [SerializeField] private float closestSize = 4.6f;
-        [Tooltip("둘이 멀어졌을 때 최대로 물러나는 정도.")]
+        [Tooltip("모두 섬 근처에 있을 때 최대로 물러나는 정도. 배경의 크기도 여기에 맞춘다.")]
         [SerializeField] private float farthestSize = 8.2f;
+        [Tooltip("섬 밖으로 날아간 곤충을 담으려고 최대로 물러나는 정도. 키우면 PixelEffects의 ViewHeight도 키워야 한다.")]
+        [SerializeField] private float returnSize = 11f;
         [Tooltip("두 곤충 바깥으로 남겨 둘 여백.")]
         [SerializeField] private float margin = 2.6f;
         [Tooltip("0이면 섬에 고정, 1이면 곤충을 그대로 따라간다. 크면 조준이 흔들린다.")]
@@ -27,6 +29,12 @@ namespace JHY
         [Header("연출")]
         [SerializeField] private float introSize = 2.6f;
         [SerializeField] private float winnerSize = 3.2f;
+
+        [Header("메인 메뉴")]
+        [Tooltip("메뉴가 맵보다 얼마나 위에 있는지. 너무 크면 배경 그림의 끝이 보인다.")]
+        [SerializeField] private float menuHeight = 22f;
+        [SerializeField] private float dropSeconds = 1.25f;
+        [SerializeField] private float riseSeconds = 0.8f;
 
         [Header("배경 숲")]
         [SerializeField] private SpriteRenderer background;
@@ -42,8 +50,27 @@ namespace JHY
         private Vector2 kick, kickVelocity;
         private float roll, rollVelocity;
         private Vector2 focusPoint;
-        private float focusUntil, focusSize;
+        private float focusUntil, focusSize, focusSmooth;
+        private float tilt, tiltGoal, tiltUntil;
+        private Vector2 lingerPoint;
+        private float lingerUntil;
         private readonly List<Vector2> alive = new List<Vector2>();
+
+        // 메뉴와 맵 사이를 오가는 이동. 1이면 다 간 것이다.
+        private bool inMenu = true, landed = true;
+        private float travel = 1f;
+        private Vector2 travelFrom;
+        private float travelFromSize;
+        private MenuDrop drop;
+
+        private Vector2 MenuPoint => home + Vector2.up * menuHeight;
+
+        /// <summary>맵에 와 있는지. 메뉴에 있거나 오가는 중이면 false.</summary>
+        public static bool AtArena => Instance == null || !Instance.inMenu && Instance.travel >= 1f;
+        /// <summary>메뉴에 멈춰 있는지.</summary>
+        internal bool AtMenu => inMenu && travel >= 1f;
+        /// <summary>메뉴 자리에서 얼마나 내려왔는지(화면 높이의 배수). 메뉴의 제목과 버튼을 그만큼 위로 올린다.</summary>
+        internal float MenuScroll => (MenuPoint.y - position.y) / (size * 2f);
 
         internal SpriteRenderer Background => background;
         /// <summary>흔들림과 순간 확대를 뺀, 지금 보는 높이의 절반.</summary>
@@ -55,8 +82,58 @@ namespace JHY
         {
             Instance = this;
             cam = GetComponent<Camera>();
-            position = home = transform.position;
+            home = transform.position;
+            position = MenuPoint;
             size = homeSize = cam.orthographicSize;
+        }
+
+        private void Start() => drop = MenuDrop.Create(MenuPoint, home, homeSize);
+
+        /// <summary>메뉴로 올라가거나 맵으로 내려간다. 이미 그쪽이면 아무 일도 하지 않는다.</summary>
+        public void GoTo(bool menu)
+        {
+            if (menu == inMenu) return;
+            inMenu = menu;
+            travel = 0f;
+            travelFrom = position;
+            travelFromSize = size;
+            focusUntil = lingerUntil = 0f;
+            landed = menu;
+            if (!menu && TestEffects.Instance != null) TestEffects.Instance.StartDrop();
+        }
+
+        // 방을 만드는 순간에는 화면이 잠깐 멈출 수 있어서, 한 번에 많이 건너뛰지 않게 시간을 끊어서 흘린다.
+        private void Travel()
+        {
+            var before = position.y;
+            var dt = Mathf.Min(Time.deltaTime, 0.034f);
+            travel = Mathf.Min(1f, travel + dt / (inMenu ? riseSeconds : dropSeconds));
+            position = Vector2.LerpUnclamped(travelFrom, inMenu ? MenuPoint : home, inMenu ? Mathf.SmoothStep(0f, 1f, travel) : DropCurve(travel));
+            size = Mathf.Lerp(travelFromSize, homeSize, Mathf.SmoothStep(0f, 1f, travel));
+            velocity = Vector2.zero;
+            sizeVelocity = 0f;
+            drop.Show(!AtArena, dt > 0f ? Mathf.Abs(position.y - before) / dt : 0f);
+
+            if (landed || travel < DropLanding) return;
+            landed = true;
+            if (TestEffects.Instance != null) TestEffects.Instance.LandDrop(TestArena.Instance.GroundY);
+        }
+
+        private const float DropWindUp = 0.16f, DropLanding = 0.8f;
+
+        // 살짝 올라갔다가 쓩 떨어지고, 바닥에서 조금 더 내려갔다가 제자리로 온다.
+        private static float DropCurve(float t)
+        {
+            if (t < DropWindUp) return -0.022f * Mathf.Sin(t / DropWindUp * Mathf.PI * 0.5f);
+            if (t < DropLanding)
+            {
+                var u = (t - DropWindUp) / (DropLanding - DropWindUp);
+                // 뒤로 갈수록 빨라지다가 마지막에만 줄인다.
+                var fall = u * u * (3f - 2f * u);
+                return Mathf.Lerp(-0.022f, 1f, Mathf.Lerp(fall, u * u * u, 0.35f));
+            }
+            var after = (t - DropLanding) / (1f - DropLanding);
+            return 1f + 0.03f * Mathf.Sin(after * Mathf.PI) * (1f - after);
         }
 
         private void OnDestroy()
@@ -80,10 +157,35 @@ namespace JHY
             focusPoint = point;
             focusUntil = Time.time + seconds;
             focusSize = viewSize;
+            focusSmooth = 0.09f;
+        }
+
+        /// <summary>판을 끝내는 한 방에 바싹 다가가면서 화면을 기울인다.</summary>
+        public void Finish(Vector2 point, float seconds, float viewSize, float roll)
+        {
+            Focus(point, seconds, viewSize);
+            focusSmooth = 0.045f;
+            tiltGoal = roll;
+            tiltUntil = Time.time + seconds;
+        }
+
+        /// <summary>누가 떨어진 화면 가장자리를 잠깐 더 담는다. 맵에 고정된 추락 이펙트가 확대에 밀려 바로 사라지지 않게 한다.</summary>
+        public void Linger(Vector2 edge, Vector2 inward, float seconds)
+        {
+            // 여백만큼 안쪽에 있던 것으로 쳐야 화면이 더 물러나지 않는다.
+            lingerPoint = edge + inward * margin;
+            lingerUntil = Time.time + seconds;
         }
 
         private void LateUpdate()
         {
+            if (inMenu || travel < 1f)
+            {
+                Travel();
+                Place();
+                return;
+            }
+
             var target = home;
             var targetSize = homeSize;
             var smooth = smoothTime;
@@ -98,18 +200,20 @@ namespace JHY
                 {
                     if (bug == null || !bug.IsSpawned || !bug.Health.IsAlive && match.Phase != MatchPhase.Countdown) continue;
                     if (bug.IsMine) mine = bug;
-                    else alive.Add(bug.transform.position);
+                    else alive.Add(Near(bug));
                 }
-                if (mine != null) alive.Add(mine.transform.position);
+                if (mine != null) alive.Add(Near(mine));
             }
             if (match != null && match.IsSpawned && alive.Count > 0)
             {
+                if (Time.time < lingerUntil && match.Phase != MatchPhase.Countdown) alive.Add(lingerPoint);
                 switch (match.Phase)
                 {
                     case MatchPhase.Countdown:
                         // 3초 중 앞의 2초 동안 한 명씩 비추고, 마지막 1초에 전체로 빠진다.
                         var left = match.PhaseTimeLeft;
-                        if (left > 1.1f)
+                        // 동맹 연출에서 이미 비췄으면 바로 전체를 보여 준다.
+                        if (left > 1.1f && !match.HasAllyScene)
                         {
                             var turn = Mathf.Clamp((int)((3f - left) / 1.9f * alive.Count), 0, alive.Count - 1);
                             target = alive[turn] + Vector2.up * 0.3f;
@@ -122,6 +226,7 @@ namespace JHY
                         }
                         break;
                     case MatchPhase.Fight:
+                        AddEdges();
                         Frame(out target, out targetSize);
                         break;
                     case MatchPhase.RoundEnd:
@@ -137,11 +242,33 @@ namespace JHY
             {
                 target = focusPoint;
                 targetSize = focusSize;
-                smooth = 0.09f;
+                smooth = focusSmooth;
             }
 
             position = Vector2.SmoothDamp(position, target, ref velocity, smooth);
             size = Mathf.SmoothDamp(size, targetSize, ref sizeVelocity, smooth);
+            Place();
+        }
+
+        // 적당히 날아간 곤충은 화면을 넓혀서 담고, 더 멀리 가면 거기서 멈춰 기다린다. 화면 밖에 있으면 EdgeArrows가 알려 준다.
+        // 돌아올 수 없이 날아간 곤충은 기다리지 않는다.
+        private static Vector2 Near(TestBug bug)
+        {
+            var area = TestArena.Instance.ViewArea(!bug.IsDoomed);
+            Vector2 at = bug.transform.position;
+            return new Vector2(Mathf.Clamp(at.x, area.xMin, area.xMax), Mathf.Clamp(at.y, area.yMin, area.yMax));
+        }
+
+        // 섬 밖에 있는 사람이 어디로 돌아가야 하는지 보이게 가까운 섬 끝도 함께 담는다.
+        private void AddEdges()
+        {
+            foreach (var bug in TestBug.BySlot)
+                if (bug != null && bug.IsSpawned && bug.Health.IsAlive && !bug.IsDoomed && TestArena.Instance.TryGetNearEdge(bug.transform.position, out var edge)) alive.Add(edge);
+        }
+
+        // 정해진 자리와 크기에 흔들림을 더해서 카메라와 배경을 놓는다.
+        private void Place()
+        {
             punch = Mathf.MoveTowards(punch, 0f, Time.deltaTime * 4f);
 
             var dt = Mathf.Min(Time.deltaTime, 0.03f);
@@ -149,7 +276,8 @@ namespace JHY
             kick += kickVelocity * dt;
             rollVelocity += (-240f * roll - 18f * rollVelocity) * dt;
             roll = Mathf.Clamp(roll + rollVelocity * dt, -4f, 4f);
-            transform.rotation = Quaternion.Euler(0f, 0f, roll);
+            tilt = Mathf.Lerp(tilt, Time.time < tiltUntil ? tiltGoal : 0f, 1f - Mathf.Exp(-16f * dt));
+            transform.rotation = Quaternion.Euler(0f, 0f, roll + tilt);
 
             var shake = TestEffects.Instance != null ? TestEffects.Instance.ShakeOffset : Vector2.zero;
             cam.orthographicSize = size * (1f - 0.12f * punch);
@@ -161,7 +289,7 @@ namespace JHY
             var extents = background.sprite.bounds.extents;
             // 화면이 그림보다 옆으로 넓으면 그만큼 더 키운다.
             var widen = Mathf.Max(1f, cam.aspect / (extents.x / extents.y));
-            background.transform.localScale = Vector3.one * (backgroundHalfHeight * widen * Mathf.Lerp(0.25f, 1f, size / farthestSize) / extents.y);
+            background.transform.localScale = Vector3.one * (backgroundHalfHeight * widen * Mathf.LerpUnclamped(0.25f, 1f, size / farthestSize) / extents.y);
         }
 
         // 살아 있는 곤충이 모두 화면 안에 들어오는 위치와 크기를 구한다.
@@ -177,7 +305,7 @@ namespace JHY
             var aspect = Mathf.Max(0.1f, cam.aspect);
             var x = Mathf.Max(max.x - center.x, center.x - min.x) + margin;
             var y = Mathf.Max(max.y - center.y, center.y - min.y) + margin;
-            wanted = Mathf.Clamp(Mathf.Max(x / aspect, y), closestSize, farthestSize);
+            wanted = Mathf.Clamp(Mathf.Max(x / aspect, y), closestSize, returnSize);
         }
     }
 }

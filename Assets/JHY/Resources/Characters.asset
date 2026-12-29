@@ -31,22 +31,82 @@ MonoBehaviour:
     IdleFps: 2.5
     JumpFps: 20
     DashFrame: 5
+    AirLoopFrom: -1
     PixelsPerUnit: 60
     Pivot: {x: 0.453125, y: 0.41875}
     BodyHalf: {x: 34, y: 28}
     HornStart: {x: 38, y: -34}
-  - Name: "\uAE30\uBCF8 \uACE4\uCDA9"
-    Idle: []
-    Jump: []
-    SlotSprites:
-    - {fileID: 21300000, guid: 85c912adfd3fadd478d0f38f416c3d33, type: 3}
-    - {fileID: 21300000, guid: 216abad1f263940499f885fec4c6c8d0, type: 3}
-    - {fileID: 21300000, guid: a26ca0ce914f3e144b7453b3f3bd69b3, type: 3}
-    - {fileID: 21300000, guid: c25227e6909af9a4a9b46d171c9ac69c, type: 3}
-    IdleFps: 2.5
+  - Name: "\uBB34\uB2F9\uBC8C\uB808"
+    Idle:
+    - {fileID: 21300000, guid: 59abae224728f5fa4323e5c20b4ea41c, type: 3}
+    - {fileID: 21300000, guid: 68208f83935c0875f28b24a3d284b5bb, type: 3}
+    - {fileID: 21300000, guid: 6ed84734f2b0efa1f97de7eb2c13ccd7, type: 3}
+    - {fileID: 21300000, guid: c895818c302c9ff6bde6d9304e0eba97, type: 3}
+    Jump:
+    - {fileID: 21300000, guid: 1f0a44bb0aa69c3a1085e2d56d7a1568, type: 3}
+    - {fileID: 21300000, guid: 78226378ece2fadf40ce841b985d9996, type: 3}
+    - {fileID: 21300000, guid: 4eec3a61fbf9172cb87cd828e441d0fb, type: 3}
+    - {fileID: 21300000, guid: b9e096f1c5a405f74e17c8d7072f6bd7, type: 3}
+    - {fileID: 21300000, guid: aa5448dfed2e50cf992e95abfe7fb36b, type: 3}
+    - {fileID: 21300000, guid: 330cb8aae3a189b5cb8c0b78849d2940, type: 3}
+    - {fileID: 21300000, guid: e5b6a6cddd9bc88e5a43418fdc1eba63, type: 3}
+    - {fileID: 21300000, guid: 16465a444c79b34c922918ddc68b616b, type: 3}
+    - {fileID: 21300000, guid: a9bb114200d3483b5f2f94a963eb51cb, type: 3}
+    - {fileID: 21300000, guid: a532aa452483dc630d9af0c7ffd3a58c, type: 3}
+    SlotSprites: []
+    IdleFps: 5
     JumpFps: 20
-    DashFrame: 0
-    PixelsPerUnit: 96
-    Pivot: {x: 0.5, y: 0.5}
-    BodyHalf: {x: 26, y: 20}
-    HornStart: {x: 20, y: -4}
+    DashFrame: 5
+    AirLoopFrom: 5
+    PixelsPerUnit: 60
+    Pivot: {x: 0.4609375, y: 0.4578125}
+    BodyHalf: {x: 38, y: 22}
+    HornStart: {x: 38, y: 0}
+  - Name: "\uC7A5\uC218\uD48D\uB385\uC774"
+    Idle:
+    - {fileID: 21300000, guid: c55ab1d842094718aaa4b6094184f89d, type: 3}
+    - {fileID: 21300000, guid: 767744e766704b29a166bd804e8fac38, type: 3}
+    - {fileID: 21300000, guid: 28e3d1b3408c4d9ba3742057b4beb72b, type: 3}
+    - {fileID: 21300000, guid: 767744e766704b29a166bd804e8fac38, type: 3}
+    Jump:
+    - {fileID: 21300000, guid: 8d0c5cab94ef41fd8eab35aa59be228d, type: 3}
+    - {fileID: 21300000, guid: 2e43df9764da474682904fe498da8912, type: 3}
+    - {fileID: 21300000, guid: 64c5a40a108047ad9a243631987114fb, type: 3}
+    - {fileID: 21300000, guid: e8118e2b54b2478b91a2f491614ac9da, type: 3}
+    - {fileID: 21300000, guid: e0e69e15080b42f2a7b4c992f407498c, type: 3}
+    - {fileID: 21300000, guid: 16d4f67e84df4180a5782a696d27d1e8, type: 3}
+    - {fileID: 21300000, guid: 2b4dc213dd0d4d2591ec857398efd40f, type: 3}
+    SlotSprites: []
+    IdleFps: 5
+    JumpFps: 20
+    DashFrame: 2
+    AirLoopFrom: 2
+    PixelsPerUnit: 60
+    Pivot: {x: 0.4375, y: 0.4734375}
+    BodyHalf: {x: 40, y: 22}
+    HornStart: {x: 38, y: 2}
+    CardOffset: {x: -10, y: 0}
+  - Name: "\uC0AC\uC2B4\uBC8C\uB808"
+    Idle:
+    - {fileID: 21300000, guid: a318c9860ded4bd6a7d262dbc6cadee3, type: 3}
+    - {fileID: 21300000, guid: 6202ca3c2327447b890b69fcda80aeb9, type: 3}
+    - {fileID: 21300000, guid: 7d464825ebbe45d4acc31ea017bb13b1, type: 3}
+    - {fileID: 21300000, guid: 6202ca3c2327447b890b69fcda80aeb9, type: 3}
+    Jump:
+    - {fileID: 21300000, guid: f5928a715c7e41a5a95bf90e39ae1a6f, type: 3}
+    - {fileID: 21300000, guid: 516ec78c26d541c8a44254e5157582ca, type: 3}
+    - {fileID: 21300000, guid: 143259b8f89a4561b2ce7bba9347381e, type: 3}
+    - {fileID: 21300000, guid: f44de150a47f48e7b661de0937a50701, type: 3}
+    - {fileID: 21300000, guid: ee36cc8a2e0a48ff99b837fc2ad9b661, type: 3}
+    - {fileID: 21300000, guid: a42ba43d53d14eb7afe4ab91ed57a803, type: 3}
+    - {fileID: 21300000, guid: 5f15f441571d43d5b6b2858550244e9e, type: 3}
+    SlotSprites: []
+    IdleFps: 5
+    JumpFps: 20
+    DashFrame: 2
+    AirLoopFrom: 2
+    PixelsPerUnit: 60
+    Pivot: {x: 0.375, y: 0.4734375}
+    BodyHalf: {x: 36, y: 14}
+    HornStart: {x: 36, y: -2}
+    CardOffset: {x: -30, y: 0}

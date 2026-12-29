@@ -15,8 +15,8 @@ namespace JHY
         [SerializeField] private Text title;
         [Tooltip("개인전, 2대2 순서.")]
         [SerializeField] private Button[] modeTabs = new Button[2];
+        [Tooltip("예전에 쓰던 나가기 탭과 화면 구석의 나가기 버튼. 지금은 ESC 창(PauseMenu)이 대신하므로 숨긴다.")]
         [SerializeField] private Button leaveTab;
-        [Tooltip("경기 중에 화면 구석에 뜨는 나가기 버튼. 대기방에서는 탭이 대신한다.")]
         [SerializeField] private GameObject cornerLeave;
 
         [Header("참가자 줄")]
@@ -37,25 +37,38 @@ namespace JHY
 
         [Header("그림")]
         [SerializeField] private Sprite tab;
-        [SerializeField] private Sprite tabSelected;
         [SerializeField] private Sprite buttonGreen;
         [SerializeField] private Sprite buttonGray;
 
-        private static readonly Color Ink = new Color32(0x18, 0x18, 0x18, 0xFF);
-        private static readonly Color Faded = new Color32(0xA0, 0xA0, 0xA0, 0xFF);
-        private static readonly Color Disabled = new Color32(0x6E, 0x6E, 0x6E, 0xFF);
-        private static readonly Color Waiting = new Color32(0x5A, 0x5A, 0x5A, 0xFF);
-        private static readonly Color Good = new Color32(0x1C, 0x5C, 0x42, 0xFF);
+        private static readonly Color Ink = new Color32(0x33, 0x26, 0x1A, 0xFF);
+        private static readonly Color Faded = new Color32(0xB3, 0xA9, 0x99, 0xFF);
+        private static readonly Color Disabled = new Color32(0x84, 0x79, 0x6B, 0xFF);
+        private static readonly Color Waiting = new Color32(0x50, 0x44, 0x36, 0xFF);
         private static readonly Color TeamA = new Color32(0x28, 0x5A, 0xAA, 0xFF);
         private static readonly Color TeamB = new Color32(0xB0, 0x48, 0x1E, 0xFF);
 
         private MatchManager match;
         private float hintHome;
+        private const float SlideSeconds = 0.4f, SlideFrom = 1080f;
+        private RectTransform window;
+        private Vector2 windowHome;
+        private float slide = 1f;
+        private bool atArena = true;
+        private int shownPlayers;
+
+        private void Awake() => PixelUI.SetSprites(panel.GetComponent<Image>().sprite, buttonGreen, buttonGray);
 
         private void Start()
         {
             match = MatchManager.Instance;
             hintHome = hint.rectTransform.anchoredPosition.x;
+            window = panel.GetComponent<RectTransform>();
+            windowHome = window.anchoredPosition;
+            leaveTab.gameObject.SetActive(false);
+            cornerLeave.SetActive(false);
+            PauseMenu.Create(GetComponentInParent<Canvas>().rootCanvas.transform);
+            var content = names[0].transform.parent;
+            EmoteBar.Create(content, content.Find("Footer").GetComponent<Image>().sprite, title, names);
             for (var i = 0; i < modeTabs.Length; i++)
             {
                 var value = (MatchMode)i;
@@ -66,12 +79,22 @@ namespace JHY
                 var slot = i;
                 readyButtons[i].onClick.AddListener(() => Press(slot));
             }
-            leaveTab.onClick.AddListener(() => _ = RoomManager.Instance.LeaveRoomAsync());
             startButton.onClick.AddListener(match.StartGame);
             shuffleButton.onClick.AddListener(match.ShuffleTeams);
             match.Changed += Refresh;
             RoomManager.Instance.Changed += Refresh;
             Refresh();
+        }
+
+        // 카메라가 맵에 도착하면 창이 아래에서 올라온다.
+        private void Update()
+        {
+            if (atArena != TestCamera.AtArena) Refresh();
+            if (slide >= 1f) return;
+            slide = Mathf.Min(1f, slide + Mathf.Min(Time.deltaTime, 0.034f) / SlideSeconds);
+            var left = 1f - slide;
+            // 살짝 지나쳤다가 제자리로 온다.
+            window.anchoredPosition = windowHome + Vector2.down * (SlideFrom * left * left * (2.2f * left - 1.2f));
         }
 
         private void OnDestroy()
@@ -84,26 +107,39 @@ namespace JHY
         private void Press(int slot)
         {
             if (slot >= match.PlayerCount) match.AddBot();
-            else if (slot == match.LocalSlot) match.SetReady(!match.GetPlayer(slot).Ready);
+            else if (slot == match.LocalSlot)
+            {
+                var ready = !match.GetPlayer(slot).Ready;
+                match.SetReady(ready);
+                if (ready) GameSound.Play("Ready");
+            }
             else match.RemoveBot(slot);
         }
 
         private void Refresh()
         {
             var me = match.LocalSlot;
-            // 방 만들기가 다 끝난 뒤에 연다. 먼저 열면 메인 메뉴와 겹쳐 보인다.
-            var show = me >= 0 && RoomManager.Instance.Session != null && (match.Phase == MatchPhase.Lobby || match.Phase == MatchPhase.MatchEnd);
+            // 방 만들기가 다 끝나고 카메라가 맵에 도착한 뒤에 연다. 먼저 열면 메인 메뉴와 겹쳐 보인다.
+            atArena = TestCamera.AtArena;
+            var show = atArena && me >= 0 && RoomManager.Instance.Session != null && (match.Phase == MatchPhase.Lobby || match.Phase == MatchPhase.MatchEnd);
+            if (show && !panel.activeSelf)
+            {
+                slide = 0f;
+                window.anchoredPosition = windowHome + Vector2.down * SlideFrom;
+            }
+            // 열려 있는 동안 사람이 늘면 알려 준다.
+            if (show && panel.activeSelf && match.PlayerCount > shownPlayers) GameSound.Play("Join");
+            shownPlayers = match.PlayerCount;
             panel.SetActive(show);
-            cornerLeave.SetActive(!show);
             if (!show) return;
 
             var teams = match.Mode == MatchMode.Teams;
-            var ended = match.Phase == MatchPhase.MatchEnd;
-            title.text = !ended ? "대기방" : match.WinnerTeam == match.LocalTeam ? "최종 승리!" : "최종 패배";
+            title.text = "대기방";
             for (var i = 0; i < modeTabs.Length; i++)
             {
                 modeTabs[i].interactable = match.IsServer;
-                modeTabs[i].image.sprite = (MatchMode)i == match.Mode ? tabSelected : tab;
+                modeTabs[i].image.sprite = tab;
+                modeTabs[i].image.color = PickColors.Of((MatchMode)i == match.Mode);
             }
 
             var readyCount = 0;
@@ -117,7 +153,7 @@ namespace JHY
                 {
                     names[i].text = "빈 자리";
                     readyButtons[i].interactable = true;
-                    readyButtons[i].image.sprite = buttonGray;
+                    PickColors.SetButton(readyButtons[i], buttonGray);
                     readyTexts[i].text = "봇 추가";
                     continue;
                 }
@@ -127,34 +163,35 @@ namespace JHY
                 var tags = new List<string>();
                 if (player.ClientId == NetworkManager.ServerClientId) tags.Add("방장");
                 if (i == me) tags.Add("나");
-                names[i].text = match.NameOf(i) + (tags.Count > 0 ? $"  <size=28><color=#5a5a5a>({string.Join(" · ", tags)})</color></size>" : "");
+                // 내 버튼에는 '준비취소'가 적히므로 준비한 것은 이름 옆에 적는다.
+                if (i == me && player.Ready) tags.Add("준비완료");
+                names[i].text = match.NameOf(i) + (tags.Count > 0 ? $"  <size=24><color=#504436>({string.Join(" · ", tags)})</color></size>" : "");
                 if (teams) notes[i].text = player.Team == 0 ? "A팀" : "B팀";
-                if (ended) notes[i].text += $" {player.Points}점";
                 notes[i].color = !teams ? Ink : player.Team == 0 ? TeamA : TeamB;
 
                 var canRemove = player.IsBot && match.IsServer;
                 readyButtons[i].interactable = i == me || canRemove;
-                readyButtons[i].image.sprite = player.Ready && !canRemove ? buttonGreen : buttonGray;
-                readyTexts[i].text = canRemove ? "봇 빼기" : player.Ready ? "준비완료" : i == me ? "준비하기" : "준비 전";
+                PickColors.SetButton(readyButtons[i], player.Ready && !canRemove && i != me || i == me && !player.Ready ? buttonGreen : buttonGray);
+                readyTexts[i].text = canRemove ? "봇 빼기" : i == me ? player.Ready ? "준비취소" : "준비하기" : player.Ready ? "준비완료" : "준비 전";
             }
 
             var canStart = match.CanStart;
             startButton.gameObject.SetActive(match.IsServer);
             startButton.interactable = canStart;
-            startButton.image.sprite = canStart ? buttonGreen : buttonGray;
-            startText.color = canStart ? Ink : Disabled;
+            PickColors.SetButton(startButton, canStart ? buttonGreen : buttonGray);
+            if (!canStart) startText.color = Disabled;
             var start = startButton.transform.position;
             start.y = readyButtons[me].transform.position.y;
             startButton.transform.position = start;
 
-            var points = MatchRules.PointsToFinish(match.Mode, match.PlayerCount);
+            const int points = MatchRules.PointsToFinish;
             rule.text = teams ? $"4명, 2명씩 한 팀 · 같은 팀은 피해 없음 · {points}점 먼저" : $"2~4명 · 끝까지 살아남으면 승리 · {points}점 먼저";
 
             var canShuffle = match.IsServer && teams && match.PlayerCount > 2;
             shuffleButton.gameObject.SetActive(canShuffle);
             hint.rectTransform.anchoredPosition = new Vector2(hintHome - (canShuffle ? 232f : 0f), hint.rectTransform.anchoredPosition.y);
             var missing = MatchRules.MinPlayers(match.Mode) - match.PlayerCount;
-            hint.color = canStart ? Good : Waiting;
+            hint.color = canStart ? PickColors.Good : Waiting;
             hint.text = missing > 0 ? $"{missing}명 더 필요합니다" + (match.IsServer ? " (봇도 가능)" : "")
                 : !canStart ? $"준비 {readyCount}/{match.PlayerCount}"
                 : match.IsServer ? "모두 준비 완료!" : "방장이 시작하기를 기다리는 중";

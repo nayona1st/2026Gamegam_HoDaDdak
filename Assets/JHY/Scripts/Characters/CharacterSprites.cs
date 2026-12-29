@@ -14,6 +14,19 @@ namespace JHY
 
         private static readonly Dictionary<int, CharacterSprites> cache = new Dictionary<int, CharacterSprites>();
 
+        // 테두리를 두른 그림마다 잔상으로 쓸 하얀 점무늬 그림
+        private static readonly Dictionary<Sprite, Sprite> ghosts = new Dictionary<Sprite, Sprite>();
+
+        // 내 곤충 뒤에 깔 하얀 실루엣. 몸보다 사방으로 HaloSize만큼 크다.
+        private static readonly Dictionary<Sprite, Sprite> halos = new Dictionary<Sprite, Sprite>();
+        private const int HaloSize = 4;
+
+        /// <summary>몸보다 조금 큰 하얀 실루엣. 따로 만들어 둔 것이 없으면 null.</summary>
+        public static Sprite HaloOf(Sprite sprite) => sprite != null && halos.TryGetValue(sprite, out var halo) ? halo : null;
+
+        /// <summary>점무늬 잔상 그림. 따로 만들어 둔 것이 없으면 null.</summary>
+        public static Sprite GhostOf(Sprite sprite) => sprite != null && ghosts.TryGetValue(sprite, out var ghost) ? ghost : null;
+
         public static CharacterSprites Get(int character, int slot)
         {
             slot = Mathf.Clamp(slot, 0, MatchRules.MaxPlayers - 1);
@@ -46,10 +59,44 @@ namespace JHY
                         y > 0 && from[(y - 1) * w + x].a > 127 || y < h - 1 && from[(y + 1) * w + x].a > 127) to[y * w + x] = color;
                 }
 
-            var texture = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = source.name };
-            texture.SetPixels32(to);
+            var dots = new Color32[w * h];
+            for (var y = 0; y < h; y++)
+                for (var x = 0; x < w; x++)
+                    if (to[y * w + x].a > 127 && (x / 2 + y / 2) % 2 == 0) dots[y * w + x] = new Color32(255, 255, 255, 255);
+
+            var made = Build(source.name, to, w, h, info);
+            ghosts[made] = Build(source.name + " Ghost", dots, w, h, info);
+            halos[made] = BuildHalo(source.name + " Halo", to, w, h, info);
+            return made;
+        }
+
+        private static Sprite BuildHalo(string name, Color32[] body, int w, int h, CharacterInfo info)
+        {
+            int wide = w + HaloSize * 2, tall = h + HaloSize * 2;
+            var pixels = new Color32[wide * tall];
+            var white = new Color32(255, 255, 255, 255);
+            for (var y = 0; y < h; y++)
+                for (var x = 0; x < w; x++)
+                {
+                    if (body[y * w + x].a <= 127) continue;
+                    // 모서리가 뾰족하지 않게 귀퉁이를 뺀 네모로 부풀린다.
+                    for (var dy = -HaloSize; dy <= HaloSize; dy++)
+                        for (var dx = -HaloSize; dx <= HaloSize; dx++)
+                            if (Mathf.Abs(dx) + Mathf.Abs(dy) <= HaloSize + 1) pixels[(y + dy + HaloSize) * wide + x + dx + HaloSize] = white;
+                }
+            // 판이 커진 만큼 기준점을 옮겨야 몸과 겹친다.
+            var pivot = new Vector2((info.Pivot.x * w + HaloSize) / wide, (info.Pivot.y * h + HaloSize) / tall);
+            return Build(name, pixels, wide, tall, pivot, info.PixelsPerUnit);
+        }
+
+        private static Sprite Build(string name, Color32[] pixels, int w, int h, CharacterInfo info) => Build(name, pixels, w, h, info.Pivot, info.PixelsPerUnit);
+
+        private static Sprite Build(string name, Color32[] pixels, int w, int h, Vector2 pivot, float pixelsPerUnit)
+        {
+            var texture = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = name };
+            texture.SetPixels32(pixels);
             texture.Apply(false, true);
-            return Sprite.Create(texture, new Rect(0, 0, w, h), info.Pivot, info.PixelsPerUnit, 0, SpriteMeshType.FullRect);
+            return Sprite.Create(texture, new Rect(0, 0, w, h), pivot, pixelsPerUnit, 0, SpriteMeshType.FullRect);
         }
     }
 }
