@@ -96,6 +96,7 @@ namespace JHY
             }
             edgeArrows = EdgeArrows.Create(hud.transform);
             AllyScene.Create(hud.transform.parent, hud);
+            PracticeRoom.Create(hud.transform.parent);
             AllyMarks.Create(hud.transform, System.Array.ConvertAll(bars, bar => bar.Hud));
             hud.transform.Find("ScoreBack").gameObject.SetActive(false);
             Restyle(scoreText, 60, 48f);
@@ -129,10 +130,12 @@ namespace JHY
         {
             var online = match.LocalSlot >= 0;
             var phase = match.IsRecovering ? MatchPhase.Restoring : online ? match.Phase : MatchPhase.Lobby;
-            var inArena = phase == MatchPhase.Countdown || phase == MatchPhase.Fight || phase == MatchPhase.RoundEnd;
+            // 연습장의 인벤토리는 재정비 화면을 그대로 쓴다.
+            var shopping = phase == MatchPhase.Build || PracticeRoom.IsOpen;
+            var inArena = !shopping && (phase == MatchPhase.Countdown || phase == MatchPhase.Fight || phase == MatchPhase.RoundEnd);
 
             foreach (var item in roomOnly) item.SetActive(phase == MatchPhase.Lobby);
-            buildPanel.SetActive(phase == MatchPhase.Build);
+            buildPanel.SetActive(shopping);
             recoverPanel.SetActive(phase == MatchPhase.Restoring);
             hud.SetActive(inArena);
             bigText.gameObject.SetActive(inArena);
@@ -148,7 +151,7 @@ namespace JHY
 
             LayOut(phase);
             // 셋 이상의 개인전은 양쪽으로 나눌 수 없어서 점수를 적지 않는다.
-            scoreText.text = IsBrawl ? "" : $"{TeamPoints(LeftTeam)} : {TeamPoints(1 - LeftTeam)}";
+            scoreText.text = IsBrawl || match.IsPractice ? "" : $"{TeamPoints(LeftTeam)} : {TeamPoints(1 - LeftTeam)}";
         }
 
         // 셋 이상이 각자 싸우는 경기. 둘이면 팀전처럼 양쪽으로 나눠 보여 준다.
@@ -275,7 +278,7 @@ namespace JHY
         // 시간 초과까지 남은 시간. 다 되면 '시간 초과' 안내가 대신 나온다.
         private void UpdateTime()
         {
-            timeText.enabled = match.Phase == MatchPhase.Fight && !TestArena.SuddenDeath;
+            timeText.enabled = match.Phase == MatchPhase.Fight && !TestArena.SuddenDeath && !match.IsPractice;
             if (!timeText.enabled) return;
             var left = Mathf.CeilToInt(TestArena.TimeLeft);
             var hurry = left <= TimeWarning;
@@ -349,8 +352,8 @@ namespace JHY
                 winnerDrawing.rectTransform.anchoredPosition = photo != null ? PhotoPlace : drawingHome;
                 winnerDrawing.rectTransform.sizeDelta = photo != null ? PhotoSize : drawingSize;
                 drawingAt = Time.time;
-                // 승리 소리가 한 번 울린 다음에 놀린다.
-                if (winnerDrawing.sprite != null) GameSound.Play("Taunt", delay: 0.7f);
+                // 승리 소리가 한 번 울린 다음에 놀린다. 세 가지가 판마다 돌아가고, 모두에게 같은 것이 들린다.
+                if (winnerDrawing.sprite != null) GameSound.Play("Taunt" + (1 + match.Round % 3), delay: 0.7f);
                 return winnerDrawing.sprite != null;
             }
             return false;

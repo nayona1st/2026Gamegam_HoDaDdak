@@ -13,11 +13,15 @@ namespace JHY
         public float Paused;
         public float X, Y, Vx, Vy, Rot;
         public float Dash, DashCooldown, AirCooldown, Stagger, Hop, ShockTimer, BoostTimer, ReviveTimer, WeakTimer;
+        /// <summary>에네르기파를 모은 시간과, 다시 쓸 때까지 남은 시간.</summary>
+        public float LaserCharge, LaserWait;
         public byte AirDashes;
         /// <summary>마지막으로 받은 돌진의 번호.</summary>
         public byte DashSeen;
         /// <summary>이번 판에 돌진한 횟수(256에서 다시 0). '고구마 100개'의 확률을 방장과 똑같이 정하는 데 쓴다.</summary>
         public byte Dashes;
+        /// <summary>'추진력을 얻기 위함'으로 모으고 있는 힘(0~100). 모두의 화면에 불꽃을 보여 주는 데만 쓴다.</summary>
+        public byte KneelPower;
         public bool FacingRight, Grounded;
     }
 }

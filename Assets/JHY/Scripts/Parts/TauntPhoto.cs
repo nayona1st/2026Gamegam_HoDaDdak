@@ -1,8 +1,10 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using UnityEngine;
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+#if UNITY_STANDALONE_WIN
 using System.Runtime.InteropServices;
+using System.Threading;
 #endif
 
 namespace JHY
@@ -47,16 +49,34 @@ namespace JHY
 
         public static bool Has => Data.Length > 0;
 
-        /// <summary>제작 화면에 보여 줄 작은 그림. 사진이 없으면 null.</summary>
+        /// <summary>사진 고르는 창이 떠 있는지.</summary>
+        public static bool IsChoosing { get; private set; }
+
+        /// <summary>사진 창에 보여 줄 작은 그림. 사진이 없으면 null.</summary>
         public static Sprite Preview => preview != null ? preview : preview = ToSprite(Data);
 
-        /// <summary>창을 띄워 사진을 고르고 저장한다.</summary>
-        /// <param name="problem">실패한 까닭. 그냥 취소했으면 빈 글자.</param>
-        public static bool Choose(out string problem)
+        /// <summary>
+        /// 창을 띄워 사진을 고르고 저장한다. 창이 떠 있는 동안에도 게임은 계속 돌아간다.
+        /// problem은 실패한 까닭이고, 그냥 취소했으면 빈 글자다.
+        /// </summary>
+        public static async Task<(bool changed, string problem)> ChooseAsync()
+        {
+            if (IsChoosing) return (false, "");
+            IsChoosing = true;
+            try
+            {
+                var path = await PickFileAsync();
+                return string.IsNullOrEmpty(path) ? (false, "") : (Load(path, out var problem), problem);
+            }
+            finally
+            {
+                IsChoosing = false;
+            }
+        }
+
+        private static bool Load(string path, out string problem)
         {
             problem = "";
-            var path = PickFile();
-            if (string.IsNullOrEmpty(path)) return false;
             try
             {
                 if (new FileInfo(path).Length > MaxFileBytes)
@@ -228,9 +248,7 @@ namespace JHY
 
         // ---------- 파일 고르는 창 ----------
 
-#if UNITY_EDITOR
-        private static string PickFile() => UnityEditor.EditorUtility.OpenFilePanelWithFilters("줴줴이야 사진 고르기", "", new[] { "사진", "png,jpg,jpeg" });
-#elif UNITY_STANDALONE_WIN
+#if UNITY_STANDALONE_WIN
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private class OpenFileName
         {
@@ -258,21 +276,43 @@ namespace JHY
         [DllImport("user32.dll")]
         private static extern IntPtr GetActiveWindow();
 
-        private static string PickFile()
+        // 창을 게임과 같은 줄기에서 띄우면 고르는 동안 게임이 멈춰서, 방장이면 모두가 멈추고 연결이 끊길 수 있다.
+        private static Task<string> PickFileAsync()
+        {
+            var picked = new TaskCompletionSource<string>();
+            var owner = GetActiveWindow();
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    picked.TrySetResult(PickFile(owner));
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                    picked.TrySetResult(null);
+                }
+            }) { IsBackground = true };
+            thread.TrySetApartmentState(ApartmentState.STA);
+            thread.Start();
+            return picked.Task;
+        }
+
+        private static string PickFile(IntPtr owner)
         {
             // 탐색기 모양, 있는 파일만, 실행 폴더를 바꾸지 않음
             const int explorer = 0x80000, fileMustExist = 0x1000, pathMustExist = 0x800, keepDirectory = 0x8;
             const int longest = 2048;
             var window = new OpenFileName
             {
-                Owner = GetActiveWindow(), Filter = "사진 (PNG, JPG)\0*.png;*.jpg;*.jpeg\0\0", File = new string('\0', longest), MaxFile = longest,
+                Owner = owner, Filter = "사진 (PNG, JPG)\0*.png;*.jpg;*.jpeg\0\0", File = new string('\0', longest), MaxFile = longest,
                 FileTitle = new string('\0', 256), MaxFileTitle = 256, Title = "줴줴이야 사진 고르기", Flags = explorer | fileMustExist | pathMustExist | keepDirectory,
             };
             window.StructSize = Marshal.SizeOf(window);
             return GetOpenFileName(window) ? window.File : null;
         }
 #else
-        private static string PickFile() => null;
+        private static Task<string> PickFileAsync() => Task.FromResult<string>(null);
 #endif
     }
 }

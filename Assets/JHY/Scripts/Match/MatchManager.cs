@@ -70,8 +70,8 @@ namespace JHY
         private readonly BugHealth[] bugs = new BugHealth[MatchRules.MaxPlayers];
         // 다음 판을 시작할 때 미리 올라가 있을 배율
         private readonly float[] startPercent = new float[MatchRules.MaxPlayers];
-        // 이번 판에 상대에게 준 피해. 판이 끝나면 PlayerState.BestDamage에 반영한다.
-        private readonly float[] roundDamage = new float[MatchRules.MaxPlayers];
+        // 이번 판에 상대에게 준 피해와 상대에게 맞은 피해. 판이 끝나면 PlayerState의 BestDealt, BestTaken에 반영한다.
+        private readonly float[] roundDealt = new float[MatchRules.MaxPlayers], roundTaken = new float[MatchRules.MaxPlayers];
 
         private const float ShareInterval = 0.25f;
         // 아직 알리지 않은, 자리마다 뺏거나 빼앗긴 코스트
@@ -98,6 +98,8 @@ namespace JHY
 
         /// <summary>방장이 나가서 새 방장에게 옮겨 가는 중인지.</summary>
         public bool IsRecovering { get; private set; }
+        /// <summary>혼자 하는 연습장인지. 판이 끝나지 않고, 떨어지면 제자리에서 되살아난다.</summary>
+        public bool IsPractice { get; private set; }
 
         /// <summary>화면을 다시 그려야 할 때 호출된다.</summary>
         public event Action Changed;
@@ -221,6 +223,7 @@ namespace JHY
 
         public override void OnNetworkSpawn()
         {
+            IsPractice = RoomManager.Instance.IsPractice;
             if (!IsRecovering)
             {
                 saved = null;
@@ -266,8 +269,9 @@ namespace JHY
                 nextRoomId.Value = Guid.NewGuid().ToString("N");
                 foreach (var clientId in NetworkManager.ConnectedClientsIds) OnClientConnected(clientId);
             }
-            IdentifyRpc(AuthenticationService.Instance.PlayerId, Nickname.Saved);
-            if (TauntPhoto.Has) SendPhotoRpc(TauntPhoto.Data);
+            // 연습장은 로그인하지 않고 들어온다.
+            IdentifyRpc(IsPractice ? "" : AuthenticationService.Instance.PlayerId, Nickname.Saved);
+            SendPhoto();
             Notify();
         }
 
@@ -286,6 +290,7 @@ namespace JHY
                 NetworkManager.OnClientConnectedCallback -= OnClientConnected;
                 NetworkManager.OnClientDisconnectCallback -= OnClientDisconnected;
             }
+            IsPractice = false;
             PartSprites.Clear();
             ClearPhotos();
             Changed?.Invoke();
@@ -385,16 +390,27 @@ namespace JHY
         /// <summary>그 자리의 곤충이 다음 판을 이만큼 높은 배율로 시작한다.</summary>
         public void AddStartPercent(int slot, float amount) => startPercent[slot] += amount;
 
-        /// <summary>상대에게 준 피해를 더한다. 점수가 나면 이것으로 코스트를 받는다.</summary>
-        public void AddDamage(int slot, float amount)
+        /// <summary>때린 사람과 맞은 사람 모두에게 그 피해를 더한다. 점수가 나면 이것으로 코스트를 받는다.</summary>
+        public void AddDamage(int by, int to, float amount)
         {
-            if (IsServer && amount > 0f) roundDamage[slot] += amount;
+            if (!IsServer || amount <= 0f) return;
+            roundDealt[by] += amount;
+            roundTaken[to] += amount;
+        }
+
+        /// <summary>상대를 떨어뜨렸다. 점수가 날 때 킬마다 코스트를 더 받는다.</summary>
+        public void AddKill(int slot)
+        {
+            if (!IsServer || IsPractice || Phase != MatchPhase.Fight || slot < 0 || slot >= players.Count) return;
+            var state = players[slot];
+            state.Kills++;
+            players[slot] = state;
         }
 
         /// <summary>상대의 코스트를 뺏는다. 이미 다 썼으면 다음에 받을 코스트에서 빠진다.</summary>
         public void StealCost(int to, int from, int amount)
         {
-            if (!IsServer || Phase != MatchPhase.Fight) return;
+            if (!IsServer || IsPractice || Phase != MatchPhase.Fight) return;
             stolen[from] -= amount;
             stolen[to] += amount;
         }
@@ -422,7 +438,7 @@ namespace JHY
         /// <summary>그 자리의 팀이 바로 1점을 얻고 판을 이긴다.</summary>
         public void WinPoint(int slot)
         {
-            if (!IsServer || Phase != MatchPhase.Fight) return;
+            if (!IsServer || IsPractice || Phase != MatchPhase.Fight) return;
             for (var i = 0; i < players.Count; i++)
             {
                 var state = players[i];
@@ -452,6 +468,12 @@ namespace JHY
         private void Update()
         {
             if (!IsSpawned || !IsServer) return;
+            if (IsPractice)
+            {
+                // 카메라가 맵에 도착한 다음에 시작한다.
+                if (Phase == MatchPhase.Lobby && TestCamera.AtArena) StartPractice();
+                return;
+            }
             if (Phase == MatchPhase.Restoring) UpdateRestore();
             ShareStolen();
             if (NetworkManager.ServerTime.Time < phaseEndTime.Value) return;
@@ -523,11 +545,59 @@ namespace JHY
         // 사람으로 정원이 찼거나 경기 중이면 새로 들어오지 못하게 방을 잠근다.
         private void UpdateRoomLock()
         {
+            if (IsPractice) return;
             var people = 0;
             for (var i = 0; i < players.Count; i++)
                 if (!players[i].IsBot) people++;
             if (RoomManager.Instance != null) RoomManager.Instance.SetLocked(!IsWaiting || people >= MatchRules.MaxPlayers);
         }
+
+        // ---------- 연습장 ----------
+
+        /// <summary>연습장의 더미가 앉는 자리.</summary>
+        public const int DummySlot = 1;
+
+        // 나와 더미를 세우고 바로 싸움을 시작한다. 이 싸움은 나갈 때까지 끝나지 않는다.
+        private void StartPractice()
+        {
+            players.Add(new PlayerState { ClientId = ulong.MaxValue - 100, PlayerId = "", Name = "더미", Connected = true, IsBot = true, Team = DummySlot });
+            round.Value = 1;
+
+            // 모든 특성을 가지고 있지만 처음에는 모두 빼 둔다. 뿔은 바로 싸울 수 있게 하나 그려 준다.
+            var build = MyBuild;
+            var traits = new List<byte>();
+            foreach (var trait in EffectDatabase.All)
+                if (EffectDatabase.IsForSale(trait.Id)) traits.Add(trait.Id);
+            build.Traits = traits.ToArray();
+            build.Off = new byte[traits.Count];
+            for (var i = 0; i < build.Off.Length; i++) build.Off[i] = 1;
+            build.Weapon = BotLoadout.StarterHorn(build.Character);
+            MyBuild = build;
+            LoadoutRpc((byte)LocalSlot, build);
+            // 더미는 들어올 때마다 다른 곤충이다. 뿔도 특성도 없다.
+            var dummy = BugBuild.Empty;
+            dummy.Character = (byte)UnityEngine.Random.Range(0, CharacterDatabase.Count);
+            LoadoutRpc(DummySlot, dummy);
+
+            for (var i = 0; i < players.Count; i++)
+            {
+                var bug = Instantiate(bugPrefab, new Vector3(i == DummySlot ? PracticeRoom.DummyX : PracticeRoom.PlayerX, spawnHeight), Quaternion.identity);
+                bug.GetComponent<BugHealth>().Assign(i, 0f);
+                bug.Spawn(true);
+            }
+            phase.Value = MatchPhase.Fight;
+        }
+
+        /// <summary>연습장의 인벤토리에서 고른 대로 바로 갈아입는다.</summary>
+        public void WearPractice()
+        {
+            if (!IsPractice || !IsServer || LocalSlot < 0) return;
+            LoadoutRpc((byte)LocalSlot, MyBuild);
+            if (TestArena.Instance != null) TestArena.Instance.RestartClock();
+        }
+
+        /// <summary>연습장의 인벤토리를 여닫을 때처럼 경기 상태는 그대로인데 화면만 바뀔 때 부른다.</summary>
+        public void Redraw() => Changed?.Invoke();
 
         private void StartMatch()
         {
@@ -537,7 +607,7 @@ namespace JHY
                 state.Ready = state.IsBot;
                 state.Rounds = state.Points = 0;
                 state.Budget = MatchRules.StartCost;
-                state.BestDamage = state.Reward = state.Restocks = 0;
+                state.BestDealt = state.BestTaken = state.Reward = state.Restocks = state.Kills = 0;
                 players[i] = state;
                 if (state.IsBot) loadouts[i] = BugBuild.Empty;
             }
@@ -590,8 +660,9 @@ namespace JHY
             for (var i = 0; i < players.Count; i++)
             {
                 var state = players[i];
-                state.BestDamage = Mathf.Max(state.BestDamage, roundDamage[i]);
-                roundDamage[i] = 0f;
+                state.BestDealt = Mathf.Max(state.BestDealt, roundDealt[i]);
+                state.BestTaken = Mathf.Max(state.BestTaken, roundTaken[i]);
+                roundDealt[i] = roundTaken[i] = 0f;
                 players[i] = state;
                 if (state.Team != winner) continue;
                 state.Rounds++;
@@ -628,8 +699,9 @@ namespace JHY
                 finished |= state.Points >= MatchRules.PointsToFinish;
                 state.Rounds = 0;
                 state.Ready = !state.Connected || state.IsBot;
-                state.Reward = MatchRules.Reward(state.BestDamage, state.Team == winnerTeam.Value);
-                state.BestDamage = 0f;
+                state.Reward = MatchRules.Reward(state.BestDealt + state.BestTaken, state.Team == winnerTeam.Value, state.Kills);
+                state.Kills = 0;
+                state.BestDealt = state.BestTaken = 0f;
                 state.Restocks = 0;
                 // 뺏긴 코스트가 받은 것보다 많아도, 이미 산 특성을 못 끼게 되지는 않는다.
                 state.Budget = Mathf.Max(state.Budget + state.Reward, loadouts[i].Spent);
@@ -672,7 +744,8 @@ namespace JHY
             // 정비하고 처음 하는 판에서만 동맹을 고르고, 누구인지 보여 준다.
             allyScene.Value = PickAllies();
             SetTimer(MatchRules.CountSeconds + (allyScene.Value ? MatchRules.AllySceneSeconds(AllyPairs().Count) : 0f));
-            Array.Clear(roundDamage, 0, roundDamage.Length);
+            Array.Clear(roundDealt, 0, roundDealt.Length);
+            Array.Clear(roundTaken, 0, roundTaken.Length);
             SharePhotos();
             phase.Value = MatchPhase.Countdown;
 
@@ -691,9 +764,19 @@ namespace JHY
                 if (players[order[i]].IsBot) bug.Spawn(true);
                 else bug.SpawnWithOwnership(players[order[i]].ClientId, true);
             }
+            if (!allyScene.Value) return;
+            // 동맹 연출(AllyScene)은 등을 맞대고 끝난다. 싸움이 시작될 때까지 그대로 서로 바깥을 보고 있는다.
+            foreach (var pair in AllyPairs())
+            {
+                TestBug a = TestBug.BySlot[pair.x], b = TestBug.BySlot[pair.y];
+                if (a == null || b == null) continue;
+                var isLeft = a.transform.position.x <= b.transform.position.x;
+                a.Face = isLeft ? -1 : 1;
+                b.Face = -a.Face;
+            }
         }
 
-        // 한 경기에 한 번씩만 보낸다.
+        // 한 경기에 한 번씩, 사진을 바꾸면 한 번 더 보낸다.
         private void SharePhotos()
         {
             for (var i = 0; i < players.Count; i++)
@@ -704,27 +787,51 @@ namespace JHY
             }
         }
 
-        // 동맹을 새로 골랐으면 true. 개인전에서 셋 이상일 때만 맺을 수 있다.
+        // 임시동맹은 개인전에서 셋 이상일 때만 맺을 수 있다.
+        private bool CanAlly
+        {
+            get
+            {
+                var count = 0;
+                foreach (var player in players)
+                    if (player.Connected) count++;
+                return Mode == MatchMode.FreeForAll && count > 2;
+            }
+        }
+
+        /// <summary>지금 이 방의 상점에 나올 수 있는 특성인지. 쓸 수 없는 임시동맹은 뺀다.</summary>
+        public bool CanOffer(byte trait) => EffectDatabase.IsForSale(trait) && (trait != EffectDatabase.Alliance || CanAlly);
+
+        // 동맹을 새로 골랐으면 true. 한 사람은 한 명하고만 맺으므로, 넷이 모두 끼고 있으면 둘씩 두 쌍이 된다.
         private bool PickAllies()
         {
             if (alliesPicked) return false;
             alliesPicked = true;
             allies.Value = 0;
-            var here = new List<int>();
+            if (!CanAlly) return false;
+            // 앞 번호가 늘 먼저 고르지 않게 순서를 섞는다.
+            var single = new List<int>();
             for (var i = 0; i < players.Count; i++)
-                if (players[i].Connected) here.Add(i);
-            if (Mode != MatchMode.FreeForAll || here.Count < 3) return false;
+                if (players[i].Connected) single.Insert(UnityEngine.Random.Range(0, single.Count + 1), i);
+            allies.Value = PairUp(single, slot => GetStats(slot).Alliance);
+            return allies.Value != 0;
+        }
 
+        // 특성을 낀 사람이 차례로, 아직 동맹이 없는 사람 가운데 하나를 고른다. 섞인 순서에서 맨 앞의 남을 고르면 무작위다.
+        private static ushort PairUp(List<int> single, Predicate<int> wants)
+        {
             var picked = 0;
-            foreach (var slot in here)
+            while (single.Count > 1)
             {
-                if (!GetStats(slot).Alliance) continue;
-                var other = here[UnityEngine.Random.Range(0, here.Count - 1)];
-                if (other == slot) other = here[here.Count - 1];
+                var index = single.FindIndex(wants);
+                if (index < 0) break;
+                var slot = single[index];
+                single.RemoveAt(index);
+                var other = single[0];
+                single.RemoveAt(0);
                 picked |= (other + 1) << (slot * 4);
             }
-            allies.Value = (ushort)picked;
-            return picked != 0;
+            return (ushort)picked;
         }
 
         // 시작 위치를 정한다. 동맹끼리는 한데 모아 나란히 세우고, 가장 큰 무리를 가운데에 둔다. order도 왼쪽부터의 순서로 바뀐다.
@@ -909,10 +1016,21 @@ namespace JHY
 
         // ---------- 통신 ----------
 
+        /// <summary>내 '줴줴이야' 사진을 방장에게 보낸다. 방에 들어올 때와 재정비에서 사진을 바꿨을 때 부른다.</summary>
+        public void SendPhoto()
+        {
+            if (IsSpawned && TauntPhoto.Has) SendPhotoRpc(TauntPhoto.Data);
+        }
+
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void SendPhotoRpc(byte[] photo, RpcParams rpc = default)
         {
-            if (photo != null && photo.Length > 0 && photo.Length <= TauntPhoto.MaxBytes) sentPhotos[rpc.Receive.SenderClientId] = photo;
+            if (photo == null || photo.Length == 0 || photo.Length > TauntPhoto.MaxBytes) return;
+            var sender = rpc.Receive.SenderClientId;
+            sentPhotos[sender] = photo;
+            // 이미 나눠 준 사진이 있으면 다음 판을 시작할 때 새 사진으로 다시 나눠 준다.
+            var slot = SlotOf(sender);
+            if (slot >= 0) photoShared[slot] = false;
         }
 
         [Rpc(SendTo.ClientsAndHost)]

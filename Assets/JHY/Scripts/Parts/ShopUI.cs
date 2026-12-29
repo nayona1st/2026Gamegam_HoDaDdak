@@ -348,7 +348,7 @@ namespace JHY
             var build = match.MyBuild;
             var pool = new List<byte>();
             foreach (var trait in EffectDatabase.All)
-                if (EffectDatabase.IsForSale(trait.Id) && build.IndexOf(trait.Id) < 0) pool.Add(trait.Id);
+                if (match.CanOffer(trait.Id) && build.IndexOf(trait.Id) < 0) pool.Add(trait.Id);
 
             for (var i = 0; i < pool.Count; i++)
             {

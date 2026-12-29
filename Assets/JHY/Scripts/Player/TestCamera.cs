@@ -18,8 +18,10 @@ namespace JHY
         [SerializeField] private float closestSize = 4.6f;
         [Tooltip("모두 섬 근처에 있을 때 최대로 물러나는 정도. 배경의 크기도 여기에 맞춘다.")]
         [SerializeField] private float farthestSize = 8.2f;
-        [Tooltip("섬 밖으로 날아간 곤충을 담으려고 최대로 물러나는 정도. 키우면 PixelEffects의 ViewHeight도 키워야 한다.")]
+        [Tooltip("섬 밖으로 날아간 곤충을 담으려고 최대로 물러나는 정도.")]
         [SerializeField] private float returnSize = 11f;
+        [Tooltip("모두 화면 밖으로 나갔을 때, 맵과 곤충을 함께 담으려고 최대로 물러나는 정도. 키우면 PixelEffects의 ViewHeight도 키워야 한다.")]
+        [SerializeField] private float wideSize = 18f;
         [Tooltip("두 곤충 바깥으로 남겨 둘 여백.")]
         [SerializeField] private float margin = 2.6f;
         [Tooltip("0이면 섬에 고정, 1이면 곤충을 그대로 따라간다. 크면 조준이 흔들린다.")]
@@ -55,6 +57,8 @@ namespace JHY
         private Vector2 lingerPoint;
         private float lingerUntil;
         private readonly List<Vector2> alive = new List<Vector2>();
+        // 모두 화면 밖에 있어서 맵 전체를 담고 있는지
+        private bool wide;
 
         // 메뉴와 맵 사이를 오가는 이동. 1이면 다 간 것이다.
         private bool inMenu = true, landed = true;
@@ -227,7 +231,10 @@ namespace JHY
                         break;
                     case MatchPhase.Fight:
                         AddEdges();
+                        if (PracticeRoom.TryGetChest(out var chest)) alive.Add(chest);
                         Frame(out target, out targetSize);
+                        wide = IsNobodyIn(target, targetSize);
+                        if (wide) FrameAll(out target, out targetSize);
                         break;
                     case MatchPhase.RoundEnd:
                         Frame(out target, out targetSize);
@@ -306,6 +313,41 @@ namespace JHY
             var x = Mathf.Max(max.x - center.x, center.x - min.x) + margin;
             var y = Mathf.Max(max.y - center.y, center.y - min.y) + margin;
             wanted = Mathf.Clamp(Mathf.Max(x / aspect, y), closestSize, returnSize);
+        }
+
+        // 맵 어딘가에 살아 있는지. 되살아나기를 기다리는 곤충은 아직 없는 것으로 친다.
+        private static bool IsHere(TestBug bug) => bug != null && bug.IsSpawned && bug.Health.IsAlive && !bug.IsReviving;
+
+        // 평소처럼 담으면 살아 있는 곤충이 한 마리도 보이지 않는지. 돌아올 수 없이 날아간 곤충만 남았으면 따라가지 않는다.
+        private bool IsNobodyIn(Vector2 center, float half)
+        {
+            // 경계에서 화면이 왔다 갔다 하지 않게, 물러나 있는 동안에는 조금 더 안쪽까지 들어와야 돌아온다.
+            half += wide ? -1.5f : 0.4f;
+            var anyone = false;
+            foreach (var bug in TestBug.BySlot)
+            {
+                if (!IsHere(bug)) continue;
+                var gap = (Vector2)bug.transform.position - center;
+                if (Mathf.Abs(gap.x) < half * cam.aspect && Mathf.Abs(gap.y) < half) return false;
+                anyone |= !bug.IsDoomed;
+            }
+            return anyone;
+        }
+
+        // 맵 전체와, 돌아올 수 있는 곤충을 모두 한 화면에 담는다.
+        private void FrameAll(out Vector2 center, out float wanted)
+        {
+            var area = TestArena.Instance.StageArea;
+            Vector2 min = area.min, max = area.max;
+            foreach (var bug in TestBug.BySlot)
+            {
+                if (!IsHere(bug) || bug.IsDoomed) continue;
+                min = Vector2.Min(min, bug.transform.position);
+                max = Vector2.Max(max, bug.transform.position);
+            }
+            center = (min + max) / 2f;
+            var half = (max - min) / 2f + Vector2.one * margin;
+            wanted = Mathf.Clamp(Mathf.Max(half.x / Mathf.Max(0.1f, cam.aspect), half.y), closestSize, wideSize);
         }
     }
 }

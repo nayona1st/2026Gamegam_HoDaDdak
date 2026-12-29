@@ -32,7 +32,7 @@ namespace JHY
         private Vector2 hornPlace;
         private bool guarded;
         private Material flashInstance, normalMaterial;
-        private float appearAt, safeUntil;
+        private float appearAt, safeUntil, shineUntil;
         private float squash, squashVelocity, facing = 1f;
 
         // 움직임을 자연스럽게 하는 값. 모두 그림에만 쓰고 판정에는 영향을 주지 않는다.
@@ -245,6 +245,14 @@ namespace JHY
             Squash(-0.45f);
         }
 
+        /// <summary>몸을 잠깐 하얗게 빛낸다.</summary>
+        public void Shine(float seconds)
+        {
+            shineUntil = Time.time + seconds;
+            if (flashInstance == null) flashInstance = new Material(flashMaterial);
+            if (body.sharedMaterial != flashInstance) SetMaterial(flashInstance);
+        }
+
         /// <summary>공격이 통하지 않는 동안 몸 뒤에 노란 빛을 켠다.</summary>
         public void SetGuarded(bool value) => guarded = value;
 
@@ -271,8 +279,9 @@ namespace JHY
             if (flashInstance != null && body.sharedMaterial == flashInstance)
             {
                 var white = 1f - Mathf.SmoothStep(0f, 1f, (age - 0.15f) / (SilhouetteSeconds - 0.15f));
-                flashInstance.SetColor(FlashId, new Color(1f, 0.93f, 1f, white));
-                if (age > SilhouetteSeconds) SetMaterial(normalMaterial);
+                var shining = Time.time < shineUntil;
+                flashInstance.SetColor(FlashId, new Color(1f, 0.93f, 1f, shining ? Mathf.Max(white, 0.8f) : white));
+                if (age > SilhouetteSeconds && !shining) SetMaterial(normalMaterial);
             }
             return left > 0f && age > SilhouetteSeconds && (int)(Time.time * 12f) % 2 == 0 ? 0.55f : 1f;
         }

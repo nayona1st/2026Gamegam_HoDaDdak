@@ -42,6 +42,8 @@ namespace JHY
             return made;
         }
 
+        /// <summary>캐릭터 목록에 없는 그림 한 장으로 만든다. 연습장의 더미가 쓴다.</summary>
+
         private static Sprite Outline(Sprite source, CharacterInfo info, Color32 color)
         {
             var area = source.rect;

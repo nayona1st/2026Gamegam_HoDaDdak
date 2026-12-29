@@ -7,14 +7,18 @@ namespace JHY
     /// 전투 이펙트를 픽셀 그림으로 보여 준다. 매끈하게 움직이지 않도록 1초에 15장으로 끊어서 다시 그린다.
     /// TestEffects가 실행 중에 붙인다.
     /// </summary>
-    public class PixelEffects : MonoBehaviour
+    public partial class PixelEffects : MonoBehaviour
     {
-        public enum Kind { Hit, Scratch, Dash, Jump, Land, Clash, Heal, Spray, Trail, Charge, Explode, KnockOut, Fall, Gas, Germ, Wave, Comet, Beam, Launch, Blow }
+        public enum Kind { Hit, Scratch, Dash, Jump, Land, Clash, Heal, Spray, Trail, Explode, KnockOut, Fall, Gas, Germ, Wave, Comet, Beam, Launch, Blow, LaserOrb, Laser, LaserStage, LaserReady, LaserDust, Kneel, KneelFull, Thrust }
 
         public class Item
         {
             public Kind Kind;
             public Vector2 At, Direction;
+            /// <summary>에네르기파를 모으는 곤충의 발밑.</summary>
+            public Vector2 From;
+            /// <summary>내 것인지. 조준선은 나에게만 보인다.</summary>
+            public bool Mine;
             public Color32 Color;
             /// <summary>세기(0~1). 이펙트마다 뜻이 조금씩 다르다.</summary>
             public float Power;
@@ -26,8 +30,8 @@ namespace JHY
         // 부딪히는 순간의 이펙트는 다음 장면을 기다리지 않지만, 그래도 이보다 자주 그리지는 않는다.
         private const float ShortestFrame = 1f / 30f;
         private const int BackOrder = 3, FrontOrder = 24;
-        // 가장 멀리서 볼 때(TestCamera.returnSize)의 화면보다 조금 크게 잡는다(유닛).
-        private const float ViewHeight = 24f;
+        // 가장 멀리서 볼 때(TestCamera.wideSize)의 화면보다 조금 크게 잡는다(유닛).
+        private const float ViewHeight = 38f;
         // 판을 이만큼의 줄로 나눠서, 그려진 띠만 그래픽카드로 보낸다.
         private const int BandRows = 64;
 
@@ -39,7 +43,7 @@ namespace JHY
         private static readonly Color32 GermLight = new Color32(178, 222, 84, 255), GermShade = new Color32(108, 150, 52, 255);
         private static readonly Color32 Green = new Color32(150, 245, 150, 255);
 
-        private static readonly float[] Lives = { 0.45f, 0.25f, 0.45f, 0.35f, 0.45f, 0.4f, 0.75f, 0.45f, 0.5f, 0.2f, 0.95f, 0.75f, 0.95f, 0.45f, 0.7f, 0.34f, 0.6f, 0.95f, 0.38f, 0.4f };
+        private static readonly float[] Lives = { 0.45f, 0.25f, 0.45f, 0.35f, 0.45f, 0.4f, 0.75f, 0.45f, 0.5f, 0.95f, 0.75f, 0.95f, 0.45f, 0.7f, 0.34f, 0.6f, 0.95f, 0.38f, 0.4f, float.MaxValue, TestArena.LaserShowSeconds, 0.35f, 0.35f, 0.95f, float.MaxValue, 0.32f, 0.5f };
 
         private static readonly System.Predicate<Item> IsOver = x => Time.time - x.Start >= x.Life;
 
@@ -103,8 +107,17 @@ namespace JHY
             if (IsImpact(kind)) nextFrame = Mathf.Min(nextFrame, lastFrame + ShortestFrame);
         }
 
+        /// <summary>Drop으로 치울 때까지 계속 보이는 이펙트. 돌려준 것의 값을 바꾸면 다음 장면에 반영된다.</summary>
+        public Item Hold(Kind kind)
+        {
+            Play(kind, Vector2.zero, Vector2.right, White);
+            return items[items.Count - 1];
+        }
+
+        public void Drop(Item item) => items.Remove(item);
+
         private static bool IsImpact(Kind kind) =>
-            kind == Kind.Hit || kind == Kind.Clash || kind == Kind.Explode || kind == Kind.KnockOut || kind == Kind.Fall || kind == Kind.Beam || kind == Kind.Wave || kind == Kind.Blow || kind == Kind.Launch || kind == Kind.Comet;
+            kind == Kind.Laser || kind == Kind.LaserStage || kind == Kind.LaserReady || kind == Kind.KneelFull || kind == Kind.Thrust || kind == Kind.Hit || kind == Kind.Clash || kind == Kind.Explode || kind == Kind.KnockOut || kind == Kind.Fall || kind == Kind.Beam || kind == Kind.Wave || kind == Kind.Blow || kind == Kind.Launch || kind == Kind.Comet;
 
         // 카메라가 움직인 다음에 그린다.
         private void LateUpdate()
@@ -275,8 +288,30 @@ namespace JHY
                 case Kind.Trail:
                     Puffs(back, e, t, 1, 0.12f + 0.08f * e.Power, 0.42f, 1, e.Color, Darker(e.Color, 0.75f), (e, r, i) => r.Direction() * 0.4f);
                     break;
-                case Kind.Charge:
-                    front.Dash(e.At + e.Direction * (1f - t * 5f) * 1.4f, -e.Direction, 2 + (int)(4f * e.Power), 1, e.Color);
+                case Kind.LaserOrb:
+                    DrawOrb(back, front, e, t);
+                    break;
+                case Kind.Laser:
+                    DrawLaser(back, e, t);
+                    break;
+                case Kind.LaserStage:
+                    DrawLaserStage(front, e, t, frame);
+                    break;
+                case Kind.LaserReady:
+                    Ring(front, e.At, 0.25f + t * 5f, t < 0.12f ? White : LaserSky);
+                    if (frame < 2) front.Star(e.At, 20f, 4f, 4, 0f, 1, White);
+                    break;
+                case Kind.LaserDust:
+                    DrawLaserDust(back, e, t);
+                    break;
+                case Kind.Kneel:
+                    DrawKneel(back, front, e, t);
+                    break;
+                case Kind.KneelFull:
+                    DrawKneelFull(front, e, t, frame);
+                    break;
+                case Kind.Thrust:
+                    DrawThrust(back, front, e, t);
                     break;
                 case Kind.Explode:
                     Explosion(front, e, frame);

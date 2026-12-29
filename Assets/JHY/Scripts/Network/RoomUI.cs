@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 namespace JHY
 {
-    /// <summary>메인 메뉴(제목과 방 만들기, 방 참여하기, 커스터마이징)와 방 코드 표시.</summary>
+    /// <summary>메인 메뉴(제목과 플레이, 커스터마이징, 설정, 게임 종료)와, 플레이를 누르면 바뀌는 메뉴(방 만들기, 방 참여하기, 연습장, 뒤로), 방 코드 표시.</summary>
     public class RoomUI : MonoBehaviour
     {
         [SerializeField] private RoomManager room;
@@ -22,11 +22,20 @@ namespace JHY
         private const float TitlePixel = 8f;
         // 메뉴 버튼의 크기와, 맨 위 버튼의 높이(화면 아래에서), 버튼 사이의 간격
         private static readonly Vector2 ButtonSize = new Vector2(560f, 112f);
-        private const float ButtonTop = 549f, ButtonStep = 145f;
+        private const float ButtonTop = 590f, ButtonStep = 125f;
+        // 버튼 아래 안내 글자의 크기와, 화면 아래에서의 높이
+        private const int StatusSize = 48;
+        private const float StatusHeight = 60f;
 
         private GameObject joinPopup;
         private Text joinMessage;
-        private Button joinConfirm;
+        private Button joinConfirm, playButton, workshopButton, settingsButton, quitButton, practiceButton, backButton;
+        // 플레이를 눌러서 방과 연습장을 고르는 중인지
+        private bool choosingPlay, wasPlaying;
+
+        // 튜토리얼을 할지 처음 한 번만 묻는다.
+        private const string TutorialKey = "JHY.TutorialAsked";
+        private GameObject tutorialPopup;
         private RectTransform lobby;
         private CanvasGroup lobbyGroup;
 
@@ -36,7 +45,7 @@ namespace JHY
         private int closedFrame = -1;
 
         /// <summary>메인 메뉴에 다른 창 없이 서 있어서 ESC로 메뉴 창을 열어도 되는지.</summary>
-        internal static bool IsMenuFree => instance != null && instance.room.Session == null && !instance.room.IsRecovering && !instance.room.IsBusy
+        internal static bool IsMenuFree => instance != null && !instance.room.IsPlaying && !instance.room.IsBusy && !instance.choosingPlay && !instance.tutorialPopup.activeInHierarchy
             && TestCamera.Instance != null && TestCamera.Instance.AtMenu && instance.closedFrame != Time.frameCount
             && !instance.joinPopup.activeInHierarchy && !instance.nickname.gameObject.activeInHierarchy && !instance.workshopPanel.activeInHierarchy;
 
@@ -44,6 +53,7 @@ namespace JHY
         {
             BuildMenu();
             BuildJoinPopup();
+            BuildTutorialPopup();
             workshopPanel = transform.Find("Workshop/Panel").gameObject;
             instance = this;
             Refresh();
@@ -77,6 +87,16 @@ namespace JHY
             {
                 closedFrame = Time.frameCount;
                 CloseJoin();
+            }
+            else if (tutorialPopup.activeInHierarchy)
+            {
+                closedFrame = Time.frameCount;
+                tutorialPopup.SetActive(false);
+            }
+            else if (choosingPlay && !room.IsPlaying && !room.IsBusy && !nickname.gameObject.activeSelf)
+            {
+                closedFrame = Time.frameCount;
+                ChoosePlay(false);
             }
         }
 
@@ -118,13 +138,82 @@ namespace JHY
                 rect.anchoredPosition = new Vector2(0f, -40f);
             }
 
-            MenuButton.Restyle(createButton, "방 만들기", ButtonTop, ButtonSize);
-            MenuButton.Restyle(joinButton, "방 참여하기", ButtonTop - ButtonStep, ButtonSize);
-            MenuButton.Restyle(lobby.Find("WorkshopButton").GetComponent<Button>(), "커스터마이징", ButtonTop - ButtonStep * 2f, ButtonSize);
+            playButton = NewMenuButton(MenuWords.Play, 0, OnPlay);
+            workshopButton = lobby.Find("WorkshopButton").GetComponent<Button>();
+            MenuButton.Restyle(workshopButton, MenuWords.Customize, ButtonTop - ButtonStep, ButtonSize);
+            settingsButton = NewMenuButton(MenuWords.Settings, 2, PauseMenu.OpenSettings);
+            quitButton = NewMenuButton(MenuWords.Quit, 3, PauseMenu.Quit);
 
-            // 안내 글자는 어두운 통나무 위에 놓이므로 밝게 쓴다.
+            MenuButton.Restyle(createButton, MenuWords.Create, ButtonTop, ButtonSize);
+            MenuButton.Restyle(joinButton, MenuWords.Join, ButtonTop - ButtonStep, ButtonSize);
+            practiceButton = NewMenuButton(MenuWords.Practice, 2, () => StartPractice(false));
+            backButton = NewMenuButton(MenuWords.Back, 3, () => ChoosePlay(false));
+            ChoosePlay(false);
+
+            // 안내 글자('방을 만드는 중...' 등)도 버튼과 같은 모양으로 쓴다.
             statusText.color = PickColors.Paper;
-            if (statusText.TryGetComponent<Outline>(out var outline)) outline.effectColor = PickColors.Ink;
+            PixelFont.Set(statusText, StatusSize);
+            statusText.rectTransform.anchoredPosition = new Vector2(0f, StatusHeight);
+            if (statusText.TryGetComponent<Outline>(out var outline)) outline.enabled = false;
+            statusText.gameObject.AddComponent<SharpText>();
+        }
+
+        private Button NewMenuButton(string[] word, int row, UnityEngine.Events.UnityAction pressed)
+        {
+            var button = PixelUI.NewButton(lobby, Vector2.zero, ButtonSize, "", PixelUI.Gray, pressed);
+            MenuButton.Restyle(button, word, ButtonTop - ButtonStep * row, ButtonSize);
+            return button;
+        }
+
+        // 메인 메뉴와 플레이 메뉴를 바꿔 보여 준다. 버튼은 같은 자리를 쓴다.
+        private void ChoosePlay(bool value)
+        {
+            choosingPlay = value;
+            foreach (var button in new[] { playButton, workshopButton, settingsButton, quitButton }) button.gameObject.SetActive(!value);
+            foreach (var button in new[] { practiceButton, createButton, joinButton, backButton }) button.gameObject.SetActive(value);
+        }
+
+        private void OnPlay()
+        {
+            if (PlayerPrefs.GetInt(TutorialKey, 0) != 0)
+            {
+                ChoosePlay(true);
+                return;
+            }
+            tutorialPopup.SetActive(true);
+            GameSound.Play("Ui_Open");
+        }
+
+        private void StartPractice(bool tutorial)
+        {
+            PracticeRoom.Prepare(tutorial);
+            _ = room.StartPracticeAsync();
+        }
+
+        // ---------- 튜토리얼을 할지 묻는 창 ----------
+
+        private void BuildTutorialPopup()
+        {
+            var area = PixelUI.NewRect("TutorialPopup", lobbyPanel.transform, Vector2.zero, Vector2.zero);
+            PixelUI.Stretch(area);
+            tutorialPopup = area.gameObject;
+            PixelUI.NewBackdrop(area, () => tutorialPopup.SetActive(false));
+
+            var panel = PixelUI.NewImage("Panel", area, Vector2.zero, new Vector2(880f, 512f), PixelUI.Frame).transform;
+            PixelUI.NewText("Title", panel, new Vector2(0f, 160f), new Vector2(800f, 88f), "처음이신가요?", 84);
+            PixelUI.NewText("Text", panel, new Vector2(0f, 24f), new Vector2(800f, 120f), "연습장에서 조작법을 하나씩 알려 드려요.\n튜토리얼을 해 볼까요?", 36);
+            PixelUI.NewButton(panel, new Vector2(-184f, -152f), new Vector2(336f, 96f), "해 볼래요", PixelUI.Green, () => AnswerTutorial(true));
+            PixelUI.NewButton(panel, new Vector2(184f, -152f), new Vector2(336f, 96f), "건너뛰기", PixelUI.Gray, () => AnswerTutorial(false));
+            tutorialPopup.SetActive(false);
+        }
+
+        private void AnswerTutorial(bool accepted)
+        {
+            PlayerPrefs.SetInt(TutorialKey, 1);
+            PlayerPrefs.Save();
+            tutorialPopup.SetActive(false);
+            if (accepted) StartPractice(true);
+            else ChoosePlay(true);
         }
 
         private void OnCreate() => nickname.Open(() => _ = room.CreateRoomAsync());
@@ -188,10 +277,15 @@ namespace JHY
 
         private void Refresh()
         {
-            var inRoom = room.Session != null || room.IsRecovering;
+            var inRoom = room.IsPlaying;
             if (TestCamera.Instance != null) TestCamera.Instance.GoTo(!inRoom);
-            roomPanel.SetActive(inRoom);
+            roomPanel.SetActive(inRoom && !room.IsPractice);
+            // 놀다가 돌아오면 처음 메뉴부터 보여 준다.
+            if (wasPlaying && !inRoom) ChoosePlay(false);
+            wasPlaying = inRoom;
             createButton.interactable = joinButton.interactable = !room.IsBusy;
+            if (settingsButton != null)
+                foreach (var button in new[] { playButton, settingsButton, quitButton, practiceButton, backButton }) button.interactable = !room.IsBusy;
             if (joinPopup != null)
             {
                 joinConfirm.interactable = !room.IsBusy;

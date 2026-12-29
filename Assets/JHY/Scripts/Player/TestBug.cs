@@ -14,6 +14,9 @@ namespace JHY
     [RequireComponent(typeof(BugHealth), typeof(BugVisual))]
     public class TestBug : NetworkBehaviour
     {
+        /// <summary>에네르기파 버튼. 손을 떼면 쏘고, 창을 열거나 다른 창으로 가면 쏘지 않고 그만둔다.</summary>
+        internal enum LaserButton : byte { Released, Held, Dropped }
+
         private const float SendInterval = 1f / 60f;
         // 남의 곤충은 이만큼 늦게 보여 준다. 도착 간격이 들쭉날쭉해도 끊겨 보이지 않는다.
         private const float ViewDelay = 0.075f;
@@ -61,6 +64,18 @@ namespace JHY
         internal Vector2? PendingDash;
         /// <summary>이번 돌진에 모은 힘(0~1).</summary>
         internal float PendingCharge;
+        /// <summary>지금 모으고 있는 힘(0~1). 안 모으고 있으면 0이다. 보여 주기만 하고 계산에는 쓰지 않는다.</summary>
+        internal float KneelPower;
+        /// <summary>마지막으로 때린 상대와 그 시각. 떨어지면 이 사람이 떨어뜨린 것으로 친다.</summary>
+        internal int HitBy = -1;
+        internal float HitAt = -100f;
+        /// <summary>처음 섰던 자리. 연습장에서 떨어지면 여기로 돌아온다.</summary>
+        internal Vector2 Home;
+        /// <summary>연습장의 더미인지. 스스로 움직이지 않는다.</summary>
+        internal bool IsDummy { get; private set; }
+        /// <summary>연습장에서 떨어져 제자리로 돌아온 횟수.</summary>
+        internal int Falls { get; private set; }
+        private bool restarting;
         // 화면은 계산 단계 사이를 이어서 그린다.
         internal float OldX, OldY;
 
@@ -73,7 +88,10 @@ namespace JHY
         internal bool IsFinished { get; private set; }
         /// <summary>1초마다 스스로 오르는 배율('메로나-19').</summary>
         internal float Infection;
-        internal float InfectionIn = 1f, TroubleIn, LaserCharge, LaserGlowIn;
+        internal float InfectionIn = 1f, TroubleIn;
+        /// <summary>에네르기파를 모은 시간과, 다시 쓸 때까지 남은 시간. 쏜 직후에는 쏘는 자세로 서 있는다.</summary>
+        internal float LaserCharge, LaserWait;
+        internal LaserButton LaserInput;
         // '고구마 100개'로 뿜은 가스. 뿜은 자리에 남는다.
         internal int GasTicksLeft;
         // '잭팟': 7의 배수가 이어진 횟수와, 다음 공격이 세지는지
@@ -97,6 +115,7 @@ namespace JHY
             public Vector2 Aim, DashTarget;
             public bool HasDash;
             public byte DashNumber, DashCharge;
+            public LaserButton Laser;
         }
 
         private readonly List<Command> commands = new List<Command>();
@@ -109,8 +128,10 @@ namespace JHY
         private BotBrain bot;
         private BugVisual visual;
         // 클릭을 누르기 시작한 시각. 안 누르고 있으면 음수.
-        private float chargeAt = -1f, nextChargeEffect;
+        private float chargeAt = -1f;
         private float thrustUntil, launchedUntil, nextTrail;
+        private bool hotDash;
+        private static readonly Color HotGhost = new Color(1f, 0.56f, 0.16f);
         private Vector2 lastPosition, motion;
 
         private void Awake()
@@ -118,6 +139,8 @@ namespace JHY
             Health = GetComponent<BugHealth>();
             visual = GetComponent<BugVisual>();
             gameObject.AddComponent<BugStatus>();
+            gameObject.AddComponent<LaserGlow>();
+            gameObject.AddComponent<KneelGlow>();
         }
 
         public override void OnNetworkSpawn()
@@ -131,7 +154,9 @@ namespace JHY
             AirDashes = TestArena.MaxAirDashes;
             Aim = transform.position + Vector3.right * Face;
             MatchManager.Instance.LoadoutChanged += OnLoadoutChanged;
-            bot = IsServer && MatchManager.Instance.GetPlayer(Slot).IsBot ? new BotBrain(this, MatchManager.Instance.NameOf(Slot) == BotLoadout.StrongestName) : null;
+            Home = start;
+            IsDummy = MatchManager.Instance.IsPractice && MatchManager.Instance.GetPlayer(Slot).IsBot;
+            bot = IsServer && !IsDummy && MatchManager.Instance.GetPlayer(Slot).IsBot ? new BotBrain(this, MatchManager.Instance.NameOf(Slot) == BotLoadout.StrongestName) : null;
             SetUp();
         }
 
@@ -195,6 +220,7 @@ namespace JHY
             if (Health.IsAlive && MatchManager.Instance.Phase == MatchPhase.Fight)
             {
                 if (IsMine) ReadMouse();
+                else if (IsDummy) Aim = transform.position;
                 else if (bot != null && !IsReviving) bot.Think();
             }
             UpdateRevive();
@@ -216,9 +242,37 @@ namespace JHY
             else if (hidden && !IsReviving)
             {
                 hidden = false;
-                visual.Appear(TestArena.ReviveSafeSeconds);
-                if (TestEffects.Instance != null) TestEffects.Instance.Arrive(transform.position, Slot);
+                visual.Appear(restarting ? 0f : TestArena.ReviveSafeSeconds);
+                if (TestEffects.Instance != null)
+                {
+                    if (restarting) TestEffects.Instance.Respawn(transform.position);
+                    else TestEffects.Instance.Arrive(transform.position, Slot);
+                }
+                restarting = false;
             }
+        }
+
+        /// <summary>연습장에서 다시 시작할 때 날아가던 상태와 이번 판에만 남는 값을 지운다.</summary>
+        internal void Restart()
+        {
+            IsDoomed = IsFinished = false;
+            launchedUntil = thrustUntil = 0f;
+            RevivesLeft = Stats.Revive;
+            Infection = Stats.Melona > 0 ? TestArena.InfectionPercent : 0f;
+            Sevens = 0;
+            JackpotReady = false;
+            HitBy = -1;
+            restarting = true;
+            Falls++;
+        }
+
+        /// <summary>연습장의 상자에 부딪혀 살짝 튕겨 나온다.</summary>
+        internal void BumpFrom(float x)
+        {
+            Dash = 0f;
+            Vx = X < x ? -260f : 260f;
+            Vy = -220f;
+            Grounded = false;
         }
 
         // 잔상과 연기는 각자의 화면에서 보이는 움직임을 기준으로 만든다.
@@ -233,7 +287,7 @@ namespace JHY
             {
                 if (Time.time < nextTrail) return;
                 nextTrail = Time.time + 0.055f;
-                visual.SpawnGhost(PlayerColors.Get(Slot), 0.15f);
+                visual.SpawnGhost(hotDash ? HotGhost : PlayerColors.Get(Slot), hotDash ? 0.28f : 0.15f);
             }
             else if (IsDoomed)
             {
@@ -269,15 +323,24 @@ namespace JHY
         private void ReadMouse()
         {
             var mouse = Mouse.current;
+            LaserInput = LaserButton.Dropped;
+            KneelPower = 0f;
             if (mouse == null || !Application.isFocused) return;
             if (PauseMenu.IsOpen)
             {
                 chargeAt = -1f;
                 return;
             }
+            if (PracticeRoom.IsOpen)
+            {
+                // 인벤토리를 보는 동안에는 그 자리에 서 있는다.
+                Aim = transform.position;
+                chargeAt = -1f;
+                return;
+            }
             var pointed = TestArena.ScreenToWorld(mouse.position.ReadValue());
-            // 주정뱅이는 가리킨 곳의 반대쪽으로 움직인다.
-            if (Stats.Drunk) pointed = 2f * (Vector2)transform.position - pointed;
+            // 주정뱅이는 좌우가 반대로 움직인다. 위아래는 그대로다.
+            if (Stats.Drunk) pointed.x = 2f * transform.position.x - pointed.x;
             Aim = TestArena.ClampToArena(pointed);
 
             if (IsReviving)
@@ -287,6 +350,13 @@ namespace JHY
             }
 
             var overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            LaserInput = mouse.rightButton.isPressed ? LaserButton.Held : LaserButton.Released;
+            // 에네르기파를 모으는 동안에는 돌진하지 못한다. 맞고 떠 있을 때는 돌아올 수 있게 돌진을 막지 않는다.
+            if (LaserCharge > 0f && (Grounded || Stats.Wings))
+            {
+                chargeAt = -1f;
+                return;
+            }
             if (Stats.Kneel == 0)
             {
                 if (mouse.leftButton.wasPressedThisFrame && !overUi) RequestDash(Aim);
@@ -299,13 +369,22 @@ namespace JHY
             var charge = Mathf.Clamp01((Time.time - chargeAt) / TestArena.ChargeSeconds);
             if (mouse.leftButton.isPressed)
             {
-                if (Time.time < nextChargeEffect || TestEffects.Instance == null) return;
-                nextChargeEffect = Time.time + 0.04f;
-                TestEffects.Instance.Charge(transform.position, charge);
+                KneelPower = Mathf.Max(0.01f, charge);
                 return;
             }
             chargeAt = -1f;
             RequestDash(Aim, charge);
+        }
+
+        /// <summary>에네르기파가 나갈 방향(월드). 남의 곤충은 조준한 곳을 모르므로 바라보는 쪽을 쓴다.</summary>
+        internal Vector2 LaserWay
+        {
+            get
+            {
+                var way = Aim - (Vector2)transform.position;
+                if (IsMine && !Stats.Spinning && way.sqrMagnitude > 0.01f) return way.normalized;
+                return new Vector2(Face * Mathf.Cos(Rot), -Mathf.Sin(Rot));
+            }
         }
 
         /// <summary>해당 위치로 돌진한다. 주인만 부른다. charge는 모은 힘(0~1).</summary>
@@ -334,17 +413,19 @@ namespace JHY
         internal void SendState(float time, float paused) => StateRpc(new BugState
         {
             Time = time, InputTime = inputTime, Paused = paused, X = X, Y = Y, Vx = Vx, Vy = Vy, Rot = Rot,
-            Dash = Dash, DashCooldown = DashCooldown, AirCooldown = AirCooldown, Stagger = Stagger, Hop = Hop, ShockTimer = ShockTimer, WeakTimer = WeakTimer, Dashes = Dashes, BoostTimer = BoostTimer, ReviveTimer = ReviveTimer,
-            AirDashes = (byte)Mathf.Max(0, AirDashes), DashSeen = dashSeen, FacingRight = Face > 0, Grounded = Grounded,
+            Dash = Dash, DashCooldown = DashCooldown, AirCooldown = AirCooldown, Stagger = Stagger, Hop = Hop, ShockTimer = ShockTimer, WeakTimer = WeakTimer, Dashes = Dashes, BoostTimer = BoostTimer, ReviveTimer = ReviveTimer, LaserCharge = LaserCharge, LaserWait = LaserWait,
+            AirDashes = (byte)Mathf.Max(0, AirDashes), DashSeen = dashSeen, FacingRight = Face > 0, Grounded = Grounded, KneelPower = (byte)Mathf.CeilToInt(KneelPower * 100f),
         });
 
         // 유실돼도 다음 것이 바로 오므로 다시 보내지 않는다. 돌진은 번호를 매겨 매번 같이 보낸다.
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner, Delivery = RpcDelivery.Unreliable)]
-        private void InputRpc(float time, Vector2 aim, byte dash, Vector2 target, byte charge)
+        private void InputRpc(float time, Vector2 aim, byte dash, Vector2 target, byte charge, LaserButton laser, byte kneel)
         {
             if (time <= lastInput || !IsFinite(aim) || !IsFinite(target) || !float.IsFinite(time)) return;
             lastInput = time;
             Aim = TestArena.ClampToArena(aim);
+            LaserInput = laser;
+            KneelPower = Mathf.Clamp01(kneel / 100f);
             if (dash != dashSeen)
             {
                 dashSeen = dash;
@@ -408,7 +489,7 @@ namespace JHY
                 clock += TestArena.Step;
                 OldX = X;
                 OldY = Y;
-                var command = new Command { Time = clock, Aim = Aim, DashTarget = dashTarget, HasDash = dashQueued, DashNumber = dashNumber, DashCharge = dashCharge };
+                var command = new Command { Time = clock, Aim = Aim, DashTarget = dashTarget, HasDash = dashQueued, DashNumber = dashNumber, DashCharge = dashCharge, Laser = LaserInput };
                 dashQueued = false;
                 commands.Add(command);
                 if (commands.Count > 180) commands.RemoveAt(0);
@@ -420,7 +501,7 @@ namespace JHY
             if (sendIn <= 0f && clock > 0f)
             {
                 sendIn = Mathf.Max(0f, sendIn + SendInterval);
-                InputRpc(clock, Aim, dashNumber, dashTarget, dashCharge);
+                InputRpc(clock, Aim, dashNumber, dashTarget, dashCharge, LaserInput, (byte)Mathf.CeilToInt(KneelPower * 100f));
             }
             Show(Vector2.Lerp(TestArena.ToWorld(OldX, OldY), TestArena.ToWorld(X, Y), stepIn / TestArena.Step));
         }
@@ -428,6 +509,7 @@ namespace JHY
         private void Apply(Command command)
         {
             Aim = command.Aim;
+            LaserInput = command.Laser;
             if (!command.HasDash) return;
             PendingDash = TestArena.ToPixel(command.DashTarget);
             PendingCharge = command.DashCharge / 100f;
@@ -438,6 +520,7 @@ namespace JHY
         {
             float beforeX = X, beforeY = Y;
             var aim = Aim;
+            var laser = LaserInput;
             Load(state);
             commands.RemoveAll(c => c.Time <= state.InputTime && !(c.HasDash && (sbyte)(c.DashNumber - state.DashSeen) > 0));
 
@@ -453,6 +536,7 @@ namespace JHY
             silent = false;
             PendingDash = null;
             Aim = aim;
+            LaserInput = laser;
 
             // 어긋난 만큼은 순간이동하지 않고 짧은 시간에 걸쳐 메운다.
             OldX += X - beforeX;
@@ -464,7 +548,7 @@ namespace JHY
         private void Load(BugState s)
         {
             X = s.X; Y = s.Y; Vx = s.Vx; Vy = s.Vy; Rot = s.Rot;
-            Dash = s.Dash; DashCooldown = s.DashCooldown; AirCooldown = s.AirCooldown; Stagger = s.Stagger; Hop = s.Hop; ShockTimer = s.ShockTimer; WeakTimer = s.WeakTimer; Dashes = s.Dashes; BoostTimer = s.BoostTimer; ReviveTimer = s.ReviveTimer;
+            Dash = s.Dash; DashCooldown = s.DashCooldown; AirCooldown = s.AirCooldown; Stagger = s.Stagger; Hop = s.Hop; ShockTimer = s.ShockTimer; WeakTimer = s.WeakTimer; Dashes = s.Dashes; BoostTimer = s.BoostTimer; ReviveTimer = s.ReviveTimer; LaserCharge = s.LaserCharge; LaserWait = s.LaserWait;
             AirDashes = s.AirDashes; Face = s.FacingRight ? 1 : -1; Grounded = s.Grounded;
         }
 
@@ -480,6 +564,9 @@ namespace JHY
             ReviveTimer = a.ReviveTimer;
             ShockTimer = a.ShockTimer;
             WeakTimer = a.WeakTimer;
+            LaserCharge = a.LaserCharge;
+            LaserWait = a.LaserWait;
+            KneelPower = a.KneelPower / 100f;
             if (states.Count >= 2)
             {
                 var b = states[1];
@@ -533,6 +620,8 @@ namespace JHY
             {
                 case TestEffect.Dash:
                     thrustUntil = Time.time + 0.2f;
+                    // 힘을 모아서 돌진하면 잔상이 불꽃색이 된다.
+                    hotDash = value > 0.2f;
                     visual.Squash(-0.28f);
                     visual.PlayDash();
                     break;

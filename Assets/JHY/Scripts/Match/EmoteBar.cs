@@ -189,7 +189,7 @@ namespace JHY
             if (id >= Sprites.Length || !isActiveAndEnabled) return;
             pops[slot].sprite = Sprites[id];
             shownAt[slot] = Time.unscaledTime;
-            if (TestEffects.Instance != null) TestEffects.Instance.Emote(id);
+            if (TestEffects.Instance != null) TestEffects.Instance.Emote();
         }
 
         private void OnDisable()

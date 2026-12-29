@@ -1,10 +1,11 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace JHY
 {
-    /// <summary>재정비 화면: 첫 정비의 캐릭터 선택, 상점 열기, 뿔 그리기, 산 특성 끼고 빼기.</summary>
+    /// <summary>재정비 화면: 첫 정비의 캐릭터 선택, 상점 열기, 뿔 그리기, 산 특성 끼고 빼기. 연습장에서는 모든 특성이 든 인벤토리로 쓴다.</summary>
     public class BuildUI : MonoBehaviour
     {
         [Tooltip("첫 정비에서만 열린다. 닫으면 상점으로 넘어간다.")]
@@ -64,13 +65,25 @@ namespace JHY
         // 줄 안에서 그림과 글자의 자리
         private const float IconX = -230f, IconSize = 48f, TextX = -20f, TextWidth = 348f;
         private PixelList list;
+        // '줴줴이야'를 산 줄에만 붙는 사진 버튼. 그 줄은 글자를 버튼만큼 좁힌다.
+        private const float PhotoX = 105f, PhotoWidth = 102f;
+        private Button[] photoButtons = new Button[0];
         // 낀 특성과 빼 둔 특성의 줄. 빼 둔 것은 흐리게 보인다.
         private static readonly Color Name = new Color32(0x33, 0x26, 0x1A, 0xFF), Detail = new Color32(0x50, 0x44, 0x36, 0xFF), Faded = new Color32(0x7D, 0x70, 0x5E, 0xFF);
         private static readonly Color OffRow = new Color32(0xE2, 0xDC, 0xD0, 0xFF), OffIcon = new Color(1f, 1f, 1f, 0.4f);
         private RectTransform sheet;
         private bool shopWasOpen, choosing, shopNext;
 
-        private bool IsReady => match.LocalSlot < 0 || match.GetPlayer(match.LocalSlot).Ready;
+        // 연습장의 인벤토리: 상점과 코스트 자리에 분류 버튼을 놓는다. 전체, 특성의 분류(EffectGroup) 순서.
+        private const float FilterX = -108f, FilterY = 362f, FilterStep = 144f;
+        private static readonly string[] FilterNames = { "전체", "공격", "방어", "넉백", "이동", "특수" };
+        private readonly Button[] filters = new Button[FilterNames.Length];
+        private GameObject filterBar;
+        private int filter;
+        // 목록의 줄마다 몇 번째 특성을 보여 주는지
+        private readonly List<int> shown = new List<int>();
+
+        private bool IsReady => !match.IsPractice && (match.LocalSlot < 0 || match.GetPlayer(match.LocalSlot).Ready);
 
         private void Awake()
         {
@@ -92,12 +105,46 @@ namespace JHY
             for (var i = 0; i < partRows.Length; i++) LayOutRow(partIcons[i], partTexts[i], partEffects[i], (RectTransform)cancelButtons[i].transform);
             list = new PixelList(partRows, 2, AddRow, RowHeight);
             for (var i = 0; i < cancelButtons.Length; i++) Listen(i);
+            foreach (var row in partRows) AddPhotoButton(row.transform);
             characterButton.onClick.AddListener(() => characterPanel.SetActive(true));
             shopButton.onClick.AddListener(() => ScreenFade.Through(OpenShop));
             undoButton.onClick.AddListener(pad.Undo);
             clearButton.onClick.AddListener(pad.Clear);
             doneButton.onClick.AddListener(Done);
             pad.Edited += SaveWeapon;
+            BuildFilters();
+        }
+
+        private void BuildFilters()
+        {
+            var bar = PixelUI.NewRect("Filters", shopButton.transform.parent, Vector2.zero, Vector2.zero);
+            filterBar = bar.gameObject;
+            for (var i = 0; i < filters.Length; i++)
+            {
+                var index = i;
+                filters[i] = PixelUI.NewButton(bar, new Vector2(FilterX + FilterStep * i, FilterY), new Vector2(136f, 80f), FilterNames[i], buttonGray, () => SetFilter(index));
+                PixelFont.Set(filters[i].GetComponentInChildren<Text>(true), 36);
+            }
+            var all = PixelUI.NewButton(bar, new Vector2(802f, FilterY), new Vector2(220f, 80f), "모두 해제", buttonGray, TakeOffAll);
+            PixelFont.Set(all.GetComponentInChildren<Text>(true), 36);
+        }
+
+        private void SetFilter(int index)
+        {
+            filter = index;
+            Refresh();
+            list.ShowFirst();
+        }
+
+        private void TakeOffAll()
+        {
+            var build = match.MyBuild;
+            var off = new byte[build.Count];
+            for (var i = 0; i < off.Length; i++) off[i] = 1;
+            build.Off = off;
+            match.MyBuild = build;
+            GameSound.Play("Attach", 1f, 0.75f);
+            Refresh();
         }
 
         private static void LayOutRow(Image icon, Text traitName, Text detail, RectTransform cancel)
@@ -134,6 +181,14 @@ namespace JHY
             PixelList.Add(ref cancelButtons, root.Find("Cancel").GetComponent<Button>());
             PixelList.Add(ref cancelTexts, root.Find("Cancel/Label").GetComponent<Text>());
             Listen(cancelButtons.Length - 1);
+            AddPhotoButton(root);
+        }
+
+        private void AddPhotoButton(Transform row)
+        {
+            var button = PixelUI.NewButton(row, Vector2.right * PhotoX, new Vector2(94f, 78f), "", buttonGray, () => PhotoPopup.Open(transform, Refresh));
+            PixelFont.Set(button.GetComponentInChildren<Text>(true), 24);
+            PixelList.Add(ref photoButtons, button);
         }
 
         private void Listen(int index) => cancelButtons[index].onClick.AddListener(() => ToggleWear(index));
@@ -142,13 +197,15 @@ namespace JHY
         {
             match.Changed += Refresh;
             confirmEmpty = wasReady = false;
+            PhotoPopup.Reset(transform);
             Say("");
             pad.Color = PartDrawing.HornColor;
             pad.Load(PartDrawing.DecodeHorn(match.MyBuild.Weapon).Encode());
-            choosing = shopNext = match.Preparation == 0;
+            var practice = match.IsPractice;
+            choosing = shopNext = match.Preparation == 0 && !practice;
             characterPanel.SetActive(choosing);
-            shop.SetActive(!choosing);
-            shopWasOpen = !choosing;
+            shopWasOpen = !choosing && !practice;
+            shop.SetActive(shopWasOpen);
             Refresh();
         }
 
@@ -208,7 +265,19 @@ namespace JHY
             if (ready != wasReady) Say(ready ? "다른 사람을 기다리는 중입니다. 더 고치려면 준비를 취소하세요" : "");
             wasReady = ready;
 
+            var practice = match.IsPractice;
+            filterBar.SetActive(practice);
+            shopButton.gameObject.SetActive(!practice);
+            foreach (var item in new[] { "CoinBox", "Coin", "Coins" }) shopButton.transform.parent.Find(item).gameObject.SetActive(!practice);
             characterButton.gameObject.SetActive(match.Preparation == 0);
+            if (practice)
+            {
+                for (var i = 0; i < filters.Length; i++) PickColors.SetButton(filters[i], i == filter ? buttonGreen : buttonGray);
+                title.text = "인벤토리";
+                score.text = "";
+                doneText.text = "닫기";
+                return;
+            }
             title.text = match.Preparation == 0 ? "경기 준비" : $"{match.Preparation}번째 재정비";
             score.text = match.Preparation == 0 ? "" : $"내 점수  {match.GetPlayer(match.LocalSlot).Points}점";
             doneText.text = ready ? $"준비 취소 ({ReadyCount()}/{match.PlayerCount} 준비)" : $"완료 ({ReadyCount()}/{match.PlayerCount} 준비)";
@@ -226,34 +295,56 @@ namespace JHY
         {
             emptyText.enabled = build.Count == 0;
             emptyText.text = "아직 산 특성이 없습니다. 상점에서 특성을 사 보세요";
-            list.Show(build.Count);
+            shown.Clear();
+            for (var i = 0; i < build.Count; i++)
+                if (!match.IsPractice || filter == 0 || (int)EffectDatabase.Get(build.Traits[i]).Group == filter - 1) shown.Add(i);
+            list.Show(shown.Count);
             for (var i = 0; i < partRows.Length; i++)
             {
-                partRows[i].gameObject.SetActive(i < build.Count);
-                if (i >= build.Count) continue;
-                var trait = EffectDatabase.Get(build.Traits[i]);
-                var on = build.IsOn(i);
+                partRows[i].gameObject.SetActive(i < shown.Count);
+                if (i >= shown.Count) continue;
+                var trait = EffectDatabase.Get(build.Traits[shown[i]]);
+                var on = build.IsOn(shown[i]);
                 TraitIcons.Set(partIcons[i], trait, Vector2.one * 64f);
                 partTexts[i].text = trait.Short;
                 partEffects[i].text = trait.Description;
+                var hasPhoto = trait.Id == EffectDatabase.Taunt;
+                foreach (var text in new[] { partTexts[i], partEffects[i] })
+                {
+                    text.rectTransform.anchoredPosition = Vector2.right * (hasPhoto ? TextX - PhotoWidth / 2f : TextX);
+                    text.rectTransform.sizeDelta = new Vector2(hasPhoto ? TextWidth - PhotoWidth : TextWidth, 28f);
+                }
+                photoButtons[i].gameObject.SetActive(hasPhoto);
+                if (hasPhoto) ShowPhotoButton(photoButtons[i]);
                 PixelUI.Stack(partTexts[i], partEffects[i], RowRoom);
-                partTexts[i].color = on ? Name : Faded;
-                partEffects[i].color = on ? Detail : Faded;
-                partIcons[i].color = on ? Color.white : OffIcon;
-                partRows[i].GetComponent<Image>().color = on ? Color.white : OffRow;
+                // 재정비에서는 빼 둔 것을 흐리게 하고, 대부분 빼 둔 채로 보는 인벤토리에서는 낀 것을 나무색으로 칠한다.
+                var bright = on || match.IsPractice;
+                partTexts[i].color = bright ? Name : Faded;
+                partEffects[i].color = bright ? Detail : Faded;
+                partIcons[i].color = bright ? Color.white : OffIcon;
+                partRows[i].GetComponent<Image>().color = !bright ? OffRow : on && match.IsPractice ? PickColors.Card : Color.white;
                 PickColors.SetButton(cancelButtons[i], on ? buttonGray : buttonGreen);
                 cancelButtons[i].interactable = !IsReady;
                 cancelTexts[i].text = on ? "장착\n해제" : "장착";
             }
         }
 
+        private void ShowPhotoButton(Button button)
+        {
+            button.interactable = !IsReady;
+            button.GetComponentInChildren<Text>(true).text = TauntPhoto.Has ? "사진\n바꾸기" : "사진\n고르기";
+            // 아직 안 골랐으면 눈에 띄게 한다.
+            PickColors.SetButton(button, TauntPhoto.Has ? buttonGray : buttonGreen);
+        }
+
         // 끼거나 뺀다. 빼도 내 것으로 남고, 파는 것은 상점에서만 한다.
         private void ToggleWear(int index)
         {
             var build = match.MyBuild;
-            if (IsReady || index >= build.Count) return;
-            var on = !build.IsOn(index);
-            match.MyBuild = build.Wear(index, on);
+            if (IsReady || index >= shown.Count) return;
+            var trait = shown[index];
+            var on = !build.IsOn(trait);
+            match.MyBuild = build.Wear(trait, on);
             GameSound.Play("Attach", 1f, on ? 1f : 0.75f);
             Refresh();
         }
@@ -288,6 +379,11 @@ namespace JHY
             }
             Say("");
             doneAt = Time.unscaledTime;
+            if (match.IsPractice)
+            {
+                PracticeRoom.CloseInventory();
+                return;
+            }
             match.SubmitBuild();
             GameSound.Play("Ready");
         }

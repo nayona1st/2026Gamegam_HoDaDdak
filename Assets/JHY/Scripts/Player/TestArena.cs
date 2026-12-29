@@ -60,7 +60,11 @@ namespace JHY
         internal const float WaveRadius = 130f;
         private const float WaveRatio = 0.5f;
         // 에네르기파. 넉백은 이 속도로 부딪힌 것과 같다.
-        private const float LaserSeconds = 10f, LaserWarnSeconds = 4f, LaserDamage = 300f, LaserImpact = 900f;
+        private const float LaserDamage = 300f, LaserImpact = 900f, LaserGrace = 0.15f;
+        // 꽉 모으는 시간, 쏜 뒤 다시 쓸 때까지의 시간, 쏘고 버티는 시간, 맞아서 끊긴 뒤 다시 모을 때까지의 시간, 빛이 보이는 시간
+        internal const float LaserSeconds = 6f, LaserWaitSeconds = 10f, LaserFireSeconds = 0.8f, LaserShowSeconds = 1.55f;
+        // 빛줄기의 반너비(유닛), 터지는 자리가 그보다 굵은 배수, 몸에서 쏘는 자리까지의 거리(유닛)
+        internal const float LaserHalf = 1.27f, LaserBurst = 1.95f, LaserMuzzle = 0.83f;
         // 트러블메이커: 몸이 닿아 있는 동안 1초에 5씩, 다섯 번에 나눠서.
         private const float TroublePerSecond = 5f, TroubleTick = 0.2f, TroubleReach = 8f;
         private const float LuckyChance = 0.0005f;
@@ -76,7 +80,9 @@ namespace JHY
         internal const float InfectionPercent = 2f;
         private const float InfectionAfter = 1f, InfectionChance = 0.05f;
         // 맹2쌤의 가호: 메타몽이 솟아오르는 동안 기다렸다가 나타나고, 나타난 뒤 잠깐은 맞지 않는다.
-        private const float ReviveSeconds = 1.4f;
+        private const float ReviveSeconds = 1.4f, RespawnSeconds = 1f;
+        // 맞고 나서 이 시간 안에 떨어지면 때린 사람의 킬이다.
+        private const float KillSeconds = 8f;
         internal const float ReviveSafeSeconds = 3f;
 
         // 넉백 = (기본 + 때린 순간의 속도 x 비율) x 맞은 쪽의 넉백 배율. 처음에는 버틸 만하고, 많이 맞을수록 멀리 날아간다.
@@ -104,8 +110,8 @@ namespace JHY
         // 살아 돌아올 수 있는 곤충은 이만큼 바깥까지 담는다. 더 멀리 있으면 화살표로 알려 주고, 이 안으로 돌아오면 다시 보인다.
         private const float ReturnSide = 550f, ReturnAbove = 500f, ReturnBelow = 350f;
 
-        // 그림마다 평평하게 설 수 있는 윗면의 시작과 끝, 통나무의 전체 높이(그림 픽셀)
-        private const float LogLeft = 11f, LogRight = 350f, LogHeight = 70f;
+        // 그림마다 평평하게 설 수 있는 윗면의 시작과 끝(그림 픽셀). 그루터기는 비스듬히 보이는 윗면의 한가운데(LogTop)를 딛고 선다.
+        private const float LogLeft = 15f, LogRight = 350f, LogTop = 19f, LogHeight = 367f;
         private const float BranchLeft = 3f, BranchRight = 101f, LeafLeft = 12f, LeafRight = 94f;
         // 발판의 종류
         private const float Branch = 0f, Leaf = 1f;
@@ -114,7 +120,7 @@ namespace JHY
 
         private class Map
         {
-            /// <summary>떠 있는 통나무. 옆과 아래로는 통과할 수 없다. 높이는 그림의 비율로 정해진다.</summary>
+            /// <summary>그루터기. 옆으로는 통과할 수 없고, 화면 아래까지 이어진다. 높이는 그림의 비율로 정해진다.</summary>
             public Rect Island;
             /// <summary>x, y, 너비, 종류(가지나 잎). 아래에서 뚫고 올라갈 수 있는 얇은 발판.</summary>
             public Vector4[] Platforms;
@@ -140,6 +146,8 @@ namespace JHY
 
         private class Bullet { public TestBug Owner; public Vector2 At, Velocity; public float Life; }
         private readonly List<Bullet> bullets = new List<Bullet>();
+        private class LaserBeam { public TestBug Owner; public Vector2 From, Way; public float Left; public readonly List<TestBug> Hit = new List<TestBug>(); }
+        private readonly List<LaserBeam> lasers = new List<LaserBeam>();
         private MatchManager match;
         private Map map = Maps[0];
         private int shownMap = -1;
@@ -209,6 +217,19 @@ namespace JHY
             return Rect.MinMaxRect(a.x, a.y, b.x, b.y);
         }
 
+        /// <summary>그루터기 윗면부터 가장 높은 발판까지의 범위(월드 좌표).</summary>
+        internal Rect StageArea
+        {
+            get
+            {
+                var island = map.Island;
+                var highest = island.yMin;
+                foreach (var platform in map.Platforms) highest = Mathf.Min(highest, platform.y);
+                Vector2 a = ToWorld(island.xMin, island.yMin), b = ToWorld(island.xMax, highest);
+                return Rect.MinMaxRect(a.x, a.y, b.x, b.y);
+            }
+        }
+
         /// <summary>곤충이 섬 옆으로 나가 있으면, 돌아와야 할 섬의 끝(월드 좌표)을 알려 준다.</summary>
         internal bool TryGetNearEdge(Vector2 bug, out Vector2 edge)
         {
@@ -221,17 +242,17 @@ namespace JHY
         /// <summary>섬 윗면의 높이(월드 좌표).</summary>
         internal float GroundY => ToWorld(0f, map.Island.yMin).y;
 
-        /// <summary>발판과 통나무의 색을 물들인다. 하양이면 원래 색.</summary>
+        /// <summary>발판과 그루터기의 색을 물들인다. 하양이면 원래 색.</summary>
         internal void Tint(Color color)
         {
             foreach (var platform in platforms) platform.color = color;
         }
 
-        /// <summary>동맹 연출 동안 발판을 감추고 통나무를 물들인다.</summary>
+        /// <summary>동맹 연출 동안 발판을 감추고 그루터기를 물들인다.</summary>
         /// <param name="hidden">발판이 사라진 정도(0~1).</param>
         internal void SetStage(float hidden, Color ground)
         {
-            // 맨 앞의 것이 통나무다(ShowMap).
+            // 맨 앞의 것이 그루터기다(ShowMap).
             for (var i = 0; i < platforms.Count; i++) platforms[i].color = i == 0 ? ground : new Color(1f, 1f, 1f, 1f - hidden);
         }
 
@@ -264,11 +285,13 @@ namespace JHY
                 if (lastPhase == MatchPhase.Fight) fightTime = 0f;
                 if (lastPhase == MatchPhase.Countdown) accumulator = slowMotion = hitStop = 0f;
                 bullets.Clear();
+                lasers.Clear();
                 finished = false;
             }
             if (match.Phase == MatchPhase.Fight && !Frozen) fightTime += Time.deltaTime;
-            SuddenDeath = match.Phase == MatchPhase.Fight && fightTime > SuddenDeathTime;
-            TimeLeft = Mathf.Max(0f, SuddenDeathTime - fightTime);
+            // 연습장에는 시간 제한이 없다.
+            SuddenDeath = match.Phase == MatchPhase.Fight && fightTime > SuddenDeathTime && !match.IsPractice;
+            TimeLeft = match.IsPractice ? SuddenDeathTime : Mathf.Max(0f, SuddenDeathTime - fightTime);
             GuardActive = match.Phase == MatchPhase.Countdown || match.Phase == MatchPhase.Fight && fightTime < GuardSeconds;
 
             bugs.Clear();
@@ -338,18 +361,18 @@ namespace JHY
             platforms.Clear();
 
             var island = map.Island;
-            AddGround(logSprite, LogLeft, LogRight, island.x, island.y, island.width, 0, false);
+            AddGround(logSprite, LogLeft, LogRight, island.x, island.y, island.width, 0, false, LogTop);
             foreach (var p in map.Platforms)
             {
                 // 오른쪽에 있는 것은 뒤집어서 좌우가 대칭이 되게 한다.
                 var flip = p.x + p.z / 2f > island.center.x + 1f;
-                if (p.w == Leaf) AddGround(leafSprite, LeafLeft, LeafRight, p.x, p.y, p.z, -8, flip);
-                else AddGround(branchSprite, BranchLeft, BranchRight, p.x, p.y, p.z, -8, flip);
+                if (p.w == Leaf) AddGround(leafSprite, LeafLeft, LeafRight, p.x, p.y, p.z, 1, flip);
+                else AddGround(branchSprite, BranchLeft, BranchRight, p.x, p.y, p.z, 1, flip);
             }
         }
 
-        // 그림의 평평한 윗면(left~right)이 (x, y)에서 width만큼 이어지게 놓는다. 나머지 부분은 장식이라 판정이 없다.
-        private void AddGround(Sprite sprite, float left, float right, float x, float y, float width, int order, bool flip)
+        // 그림의 평평한 윗면(left~right, 그림의 위에서 top만큼 아래)이 (x, y)에서 width만큼 이어지게 놓는다. 나머지 부분은 장식이라 판정이 없다.
+        private void AddGround(Sprite sprite, float left, float right, float x, float y, float width, int order, bool flip, float top = 0f)
         {
             var ground = new GameObject(sprite.name).AddComponent<SpriteRenderer>();
             ground.transform.SetParent(transform, false);
@@ -359,7 +382,7 @@ namespace JHY
             var pixel = width / (right - left);
             var size = sprite.rect.size;
             var before = flip ? size.x - right : left;
-            ground.transform.position = ToWorld(x + (size.x / 2f - before) * pixel, y + size.y / 2f * pixel);
+            ground.transform.position = ToWorld(x + (size.x / 2f - before) * pixel, y + (size.y / 2f - top) * pixel);
             ground.transform.localScale = Vector3.one * (pixel / PixelsPerUnit * sprite.pixelsPerUnit);
             platforms.Add(ground);
         }
@@ -383,12 +406,11 @@ namespace JHY
             for (var i = 0; i < fighters.Count; i++)
             {
                 var u = fighters[(first + i) % fighters.Count];
-                if (fightTime > SuddenDeathTime) Overtime(u, dt);
+                if (SuddenDeath) Overtime(u, dt);
                 Spray(u, dt);
                 Shoot(u, dt);
                 Gas(u, dt);
                 Infection(u, dt);
-                Laser(u, dt);
                 if (match.Phase != MatchPhase.Fight) return;
                 for (var k = 1; k < fighters.Count; k++)
                 {
@@ -397,6 +419,7 @@ namespace JHY
                 }
             }
             MoveBullets(dt);
+            MoveLasers(dt);
             for (var i = 0; i < fighters.Count; i++)
                 for (var k = i + 1; k < fighters.Count; k++)
                     BodyContact(fighters[i], fighters[k], dt);
@@ -430,14 +453,21 @@ namespace JHY
             var aim = ToPixel(u.Aim);
             float dx = aim.x - u.X, dy = aim.y - u.Y;
             var can = fighting && u.Health.IsAlive;
+            var firing = IsFiring(u);
+            var rooted = Laser(u, can && !doomed, dt);
             var speed = MoveSpeed * u.WeightSpeed * u.Stats.MoveSpeed;
             // 마우스가 섬 밖에 있어도 스스로 뛰어내리지는 않는다.
             var steer = Mathf.Clamp(aim.x, map.Island.xMin + 14f, map.Island.xMax - 14f) - u.X;
+            if (u.IsDummy) steer = 0f;
 
             if (can)
             {
                 var wanted = Mathf.Clamp(Mathf.Atan2(dy, Mathf.Max(12f, Mathf.Abs(dx))), -1.25f, 1.25f);
-                if (u.Stats.Spinning)
+                if (rooted && firing)
+                {
+                    // 쏘는 동안에는 겨눈 쪽을 그대로 본다.
+                }
+                else if (u.Stats.Spinning)
                 {
                     u.Face = 1;
                     u.Rot = Mathf.Repeat(u.Rot + SpinSpeed * dt, Mathf.PI * 2f);
@@ -457,6 +487,12 @@ namespace JHY
                         u.Vx *= Mathf.Exp(-LaunchDrag * dt);
                         u.Vy *= Mathf.Exp(-LaunchDrag * dt);
                     }
+                }
+                else if (rooted)
+                {
+                    u.Dash = 0f;
+                    u.Vx *= Mathf.Exp(-20f * dt);
+                    if (floating) u.Vy *= Mathf.Exp(-20f * dt);
                 }
                 else if (u.Grounded)
                 {
@@ -487,7 +523,7 @@ namespace JHY
                 }
 
                 var ready = u.Stats.Gun == 0 && (u.Grounded ? u.DashCooldown <= 0f : !u.Stats.NoAirDash && u.AirDashes > 0 && u.AirCooldown <= 0f);
-                if (u.PendingDash.HasValue && u.Stagger <= 0f && ready) StartDash(u);
+                if (u.PendingDash.HasValue && u.Stagger <= 0f && ready && !rooted) StartDash(u);
             }
             else if (u.Grounded)
             {
@@ -516,7 +552,7 @@ namespace JHY
             u.Grounded = false;
 
             // 발판은 위에서만 밟히고, 마우스가 아래에 있으면 내려간다.
-            if ((dy < 56f || !can) && u.Vy >= 0f && !doomed)
+            if ((dy < 56f || !can || rooted) && u.Vy >= 0f && !doomed)
                 foreach (var p in map.Platforms)
                 {
                     if (u.X < p.x - 8f || u.X > p.x + p.z + 8f || oldY + Body > p.y + 3f || u.Y + Body < p.y) continue;
@@ -552,8 +588,10 @@ namespace JHY
             var distance = offset.magnitude;
             if (distance >= Body) return;
 
-            var n = distance > 0.01f ? offset / distance : oldY <= island.yMin ? Vector2.down : Vector2.up;
-            if (distance <= 0.01f) nearest = new Vector2(u.X, n.y < 0f ? island.yMin : island.yMax);
+            // 너무 빨라서 한 번에 속까지 들어갔으면, 위에서 왔을 때는 위로, 아니면 가까운 옆으로 꺼낸다.
+            var right = u.X > island.center.x;
+            var n = distance > 0.01f ? offset / distance : oldY <= island.yMin ? Vector2.down : right ? Vector2.right : Vector2.left;
+            if (distance <= 0.01f) nearest = n.y < 0f ? new Vector2(u.X, island.yMin) : new Vector2(right ? island.xMax : island.xMin, u.Y);
             u.X = nearest.x + n.x * Body;
             u.Y = nearest.y + n.y * Body;
             var into = u.Vx * n.x + u.Vy * n.y;
@@ -598,6 +636,23 @@ namespace JHY
             slowMotion = match.Phase == MatchPhase.Fight ? 0.08f : 0.45f;
         }
 
+        /// <summary>싸움이 막 시작된 것으로 친다. 연습장에서 시작할 때만 듣는 특성('G.E.R')을 갈아 끼웠을 때도 볼 수 있게 한다.</summary>
+        internal void RestartClock() => fightTime = 0f;
+
+        // 연습장에서 떨어졌을 때: 잠깐 뒤에 처음 섰던 자리에서 배율 0%로 다시 나타난다.
+        private static void Respawn(TestBug u)
+        {
+            u.X = u.OldX = u.Home.x;
+            u.Y = u.OldY = u.Home.y;
+            u.Vx = u.Vy = u.Dash = u.Stagger = u.DashCooldown = u.AirCooldown = u.ShockTimer = u.WeakTimer = u.BoostTimer = u.LaserCharge = u.LaserWait = 0f;
+            u.AirDashes = MaxAirDashes;
+            u.PendingDash = null;
+            u.Grounded = true;
+            u.ReviveTimer = u.SafeTimer = RespawnSeconds;
+            u.Restart();
+            u.Health.AddPercent(-BugHealth.MaxPercent);
+        }
+
         // 맹2쌤의 가호: 섬 가운데에서 가장 가까운 발판 위로 되살아난다. 그 자리에서 숨은 채로 잠깐 기다린다.
         private void Revive(TestBug u)
         {
@@ -613,6 +668,7 @@ namespace JHY
             u.Grounded = true;
             u.ReviveTimer = ReviveSeconds;
             u.SafeTimer = ReviveSeconds + ReviveSafeSeconds;
+            u.LaserCharge = 0f;
             u.Health.AddPercent(-0.5f * u.Health.Percent.Value);
             u.Emit(TestEffect.Revive, ToWorld(u.X, u.Y), ReviveSeconds);
         }
@@ -631,7 +687,10 @@ namespace JHY
                 v.Emit(TestEffect.Hit, ToWorld(v.X, v.Y), amount, by: u.Slot);
                 Raise(v, u, amount);
             }
-            u.Health.Eliminate();
+            // 조금 전에 때린 상대가 있으면 그 사람이 떨어뜨린 것이다. 혼자 떨어진 것은 세지 않는다.
+            if (u.HitBy >= 0 && Time.time - u.HitAt < KillSeconds) match.AddKill(u.HitBy);
+            if (match.IsPractice) Respawn(u);
+            else u.Health.Eliminate();
             // 전파방해도 판이 끝났으면 다음 판에 적용한다.
             if (u.Stats.Jam) u.Emit(TestEffect.Jam, ToWorld(u.X, u.Y), match.Phase == MatchPhase.Fight ? match.Round : match.Round + 1);
             if (match.Phase == MatchPhase.Fight) return;
@@ -676,7 +735,7 @@ namespace JHY
             u.AirCooldown = DashWait(u, u.AirDashes > 0 ? AirDashGap : DashSeconds);
             u.Grounded = false;
             u.DashedSinceLanding = true;
-            u.Emit(TestEffect.Dash, ToWorld(u.X, u.Y), 0f, new Vector2(to.x, -to.y) / PixelsPerUnit);
+            u.Emit(TestEffect.Dash, ToWorld(u.X, u.Y), u.Stats.Kneel > 0 ? u.PendingCharge : 0f, new Vector2(to.x, -to.y) / PixelsPerUnit);
 
             if (!match.IsServer) return;
             if (gas)
@@ -741,32 +800,82 @@ namespace JHY
             u.Health.AddPercent(u.Infection);
         }
 
-        // 에네르기파: 맞지 않고 버티면 저절로 나간다. 나가기 몇 초 전부터 빛이 모여서 상대가 막을 수 있다.
-        private void Laser(TestBug u, float dt)
+        // 에네르기파: 땅에 서서 6초를 꽉 모은 뒤 손을 떼면 쏜다. 모으는 동안과 쏘는 동안에는 움직일 수 없다.
+        // 모으다 맞으면 두 배로 아프고 멀리 날아가지만, 버튼을 놓지 않으면 모은 힘은 그대로 남아서 착지한 뒤 이어서 모은다.
+        // 손님의 예측도 거치므로 결과가 입력과 상태만으로 정해져야 한다. 움직일 수 없으면 true.
+        private bool Laser(TestBug u, bool can, float dt)
         {
-            if (u.Stats.Laser == 0 || !u.Health.IsAlive) return;
-            u.LaserCharge += dt;
-            u.LaserGlowIn -= dt;
-            if (u.LaserCharge > LaserSeconds - LaserWarnSeconds && u.LaserGlowIn <= 0f)
+            if (u.Stats.Laser == 0) return false;
+            var firing = IsFiring(u);
+            u.LaserWait = Mathf.Max(0f, u.LaserWait - dt);
+            if (firing) return can && u.Stagger <= 0f;
+            if (!can || u.LaserWait > 0f || u.LaserInput == TestBug.LaserButton.Dropped)
             {
-                u.LaserGlowIn = 0.1f;
-                u.Emit(TestEffect.LaserCharge, ToWorld(u.X, u.Y), 1f - (LaserSeconds - u.LaserCharge) / LaserWarnSeconds);
+                u.LaserCharge = 0f;
+                return false;
             }
-            if (u.LaserCharge < LaserSeconds) return;
+            if (u.Stagger > 0f) return false;
+            if (u.LaserInput == TestBug.LaserButton.Held)
+            {
+                if (!u.Grounded && !u.Stats.Wings) return false;
+                u.LaserCharge = Mathf.Min(LaserSeconds, u.LaserCharge + dt);
+                return true;
+            }
+            // 손님의 화면에서 꽉 찬 순간에 떼면 방장에게는 몇 단계 모자랄 수 있다.
+            var full = u.LaserCharge >= LaserSeconds - LaserGrace;
             u.LaserCharge = 0f;
+            if (!full) return false;
+            u.LaserWait = LaserWaitSeconds;
+            if (match.IsServer) FireLaser(u);
+            return true;
+        }
 
-            var aim = u.Stats.Spinning ? Facing(u) : ToPixel(u.Aim) - new Vector2(u.X, u.Y);
-            if (aim.sqrMagnitude < 1f) aim = new Vector2(u.Face, 0f);
-            aim.Normalize();
-            u.Emit(TestEffect.Laser, ToWorld(u.X, u.Y), Mathf.Atan2(-aim.y, aim.x));
-            foreach (var v in fighters)
+        /// <summary>방금 쏴서 쏘는 자세로 버티는 중인지.</summary>
+        internal static bool IsFiring(TestBug u) => u.LaserWait > LaserWaitSeconds - LaserFireSeconds;
+
+        private void FireLaser(TestBug u)
+        {
+            var way = u.Stats.Spinning ? Facing(u) : ToPixel(u.Aim) - new Vector2(u.X, u.Y);
+            if (way.sqrMagnitude < 1f) way = new Vector2(u.Face, 0f);
+            way.Normalize();
+            lasers.Add(new LaserBeam { Owner = u, From = new Vector2(u.X, u.Y) + way * (LaserMuzzle * PixelsPerUnit), Way = way, Left = LaserFireSeconds });
+            u.Emit(TestEffect.Laser, ToWorld(u.X, u.Y), Mathf.Atan2(-way.y, way.x));
+        }
+
+        // 빛줄기에 닿은 상대만 한 번씩 맞는다. 쏘는 동안 뒤늦게 들어와도 맞는다.
+        private void MoveLasers(float dt)
+        {
+            for (var i = lasers.Count - 1; i >= 0; i--)
             {
-                if (v == u || !v.Health.IsAlive || Untouchable(v) || Friends(u.Slot, v.Slot) || Dodged(v, u)) continue;
-                var damage = LaserDamage * u.Stats.Laser * Taken(v) * Softness(v);
-                var launch = Launch(u, v, damage, aim, LaserImpact, 1f);
-                Hurt(v, u, damage, ToWorld(v.X, v.Y), new Vector2(launch.x, -launch.y) / PixelsPerUnit);
-                CheckDoom(u, v, new Vector2(v.X, v.Y));
+                var beam = lasers[i];
+                var u = beam.Owner;
+                foreach (var v in fighters)
+                {
+                    if (u == null || v == u || beam.Hit.Contains(v) || !v.Health.IsAlive || Untouchable(v) || Friends(u.Slot, v.Slot)) continue;
+                    var gap = new Vector2(v.X, v.Y) - beam.From;
+                    var along = Vector2.Dot(gap, beam.Way);
+                    if (along < -Body || Mathf.Abs(gap.x * beam.Way.y - gap.y * beam.Way.x) > LaserWidth(along / PixelsPerUnit) * PixelsPerUnit + Body * 0.6f) continue;
+                    beam.Hit.Add(v);
+                    if (Dodged(v, u)) continue;
+                    var damage = LaserDamage * u.Stats.Laser * Taken(v) * Softness(v);
+                    var launch = Launch(u, v, damage, beam.Way, LaserImpact, 1f);
+                    Hurt(v, u, damage, ToWorld(v.X, v.Y), new Vector2(launch.x, -launch.y) / PixelsPerUnit);
+                    CheckDoom(u, v, new Vector2(v.X, v.Y));
+                    hitStop = Mathf.Max(hitStop, 0.1f);
+                }
+                beam.Left -= dt;
+                if (beam.Left <= 0f) lasers.RemoveAt(i);
             }
+        }
+
+        // 쏜 자리에서 along만큼 떨어진 곳의 반너비(유닛). 그림(LaserArt)의 모양과 맞춘다.
+        private static float LaserWidth(float along)
+        {
+            var burst = LaserHalf * LaserBurst;
+            if (along >= burst * 2f) return LaserHalf;
+            if (along >= burst * 0.8f) return Mathf.Lerp(burst, LaserHalf, (along - burst * 0.8f) / (burst * 1.2f));
+            var side = 1f - Mathf.Max(0f, along) / (burst * 0.8f);
+            return burst * Mathf.Sqrt(1f - side * side);
         }
 
         // 에프킬라: 10초마다 마우스 방향으로 1초 동안 뿌린다.
@@ -850,7 +959,10 @@ namespace JHY
 
         // 하늘에 서겠다: 땅에 닿은 횟수만큼 더 아프게 맞는다.
         private static float Taken(TestBug v) =>
-            v.Stats.DamageTaken * (1f + 0.04f * v.Stats.Justice * v.Landings);
+            v.Stats.DamageTaken * (1f + 0.04f * v.Stats.Justice * v.Landings) * Exposed(v);
+
+        // 에네르기파를 모으는 동안에는 받는 피해와 넉백이 두 배다.
+        private static float Exposed(TestBug v) => v.LaserCharge > 0f ? 2f : 1f;
 
         // 지금은 어떤 공격도 통하지 않는지.
         private static bool Untouchable(TestBug v) => v.SafeTimer > 0f || v.Stats.Ger && GuardActive;
@@ -1114,7 +1226,7 @@ namespace JHY
         private Vector2 Launch(TestBug u, TestBug v, float damage, Vector2 way, float speed, float scale)
         {
             var knockback = (KnockbackBase + KnockbackPerSpeed * Impact(speed)) * BugHealth.Knockback(v.Health.Percent.Value + damage)
-                * u.Stats.KnockbackDealt * v.Stats.KnockbackTaken * Comrade(u) * Comrade(v) * scale
+                * u.Stats.KnockbackDealt * v.Stats.KnockbackTaken * Exposed(v) * Comrade(u) * Comrade(v) * scale
                 * (fightTime > SuddenDeathTime ? OvertimeKnockback : 1f);
             knockback = Mathf.Min(knockback, MaxLaunch);
             var launch = (way + new Vector2(0f, -0.45f)).normalized * knockback;
@@ -1150,7 +1262,8 @@ namespace JHY
 
             v.Vx = Mathf.Clamp(v.Vx * DoomBoost, -MaxLaunch, MaxLaunch);
             v.Vy = Mathf.Clamp(v.Vy * DoomBoost, -MaxLaunch, MaxLaunch);
-            var last = !finished && IsLastTeamWithout(v);
+            // 연습장에서는 더미를 날릴 때마다 화면이 멎지 않게 한다.
+            var last = !finished && !match.IsPractice && IsLastTeamWithout(v);
             v.Emit(last ? TestEffect.Finish : TestEffect.Doom, ToWorld(at.x, at.y), 0f, new Vector2(v.Vx, -v.Vy) / PixelsPerUnit, u.Slot);
             hitStop = Mathf.Min(hitStop, DoomHitStop);
             if (!last) return;
@@ -1179,8 +1292,9 @@ namespace JHY
             var island = map.Island;
             var stats = v.Stats;
             float x = v.X, y = v.Y, vx = v.Vx, vy = v.Vy, stagger = v.Stagger, dash = 0f, wait = v.AirCooldown;
-            var dashes = stats.NoAirDash || stats.Gun > 0 ? 0 : v.AirDashes;
-            var speed = MoveSpeed * v.WeightSpeed * stats.MoveSpeed * AirSpeed;
+            // 연습장의 더미는 스스로 돌아오지 않는다.
+            var dashes = stats.NoAirDash || stats.Gun > 0 || v.IsDummy ? 0 : v.AirDashes;
+            var speed = v.IsDummy ? 0f : MoveSpeed * v.WeightSpeed * stats.MoveSpeed * AirSpeed;
             var power = DashPower * stats.DashSpeed * (1f + stats.Kneel) * (1f + BoostSpeed * stats.CounterCharge) * (stats.SweetPotato > 0 ? GasBoost : 1f);
             for (var t = 0f; t < PlanSeconds; t += PlanStep)
             {
@@ -1253,7 +1367,6 @@ namespace JHY
         private void Hurt(TestBug v, TestBug by, float damage, Vector2 at, Vector2 direction = default)
         {
             if (Untouchable(v) || !v.Health.IsAlive || match.Phase != MatchPhase.Fight) return;
-            v.LaserCharge = 0f;
             v.Emit(TestEffect.Hit, at, damage, direction, by.Slot);
             Raise(v, by, damage);
             if (v.Stats.CounterCharge > 0) v.BoostTimer = BoostSeconds;
@@ -1264,7 +1377,9 @@ namespace JHY
         {
             var before = v.Health.Percent.Value;
             v.Health.AddPercent(amount);
-            match.AddDamage(by.Slot, v.Health.Percent.Value - before);
+            match.AddDamage(by.Slot, v.Slot, v.Health.Percent.Value - before);
+            v.HitBy = by.Slot;
+            v.HitAt = Time.time;
         }
 
         // 시간이 지나면 모두의 배율이 점점 빨리 오른다. 끝까지 오르면 저절로 탈락하므로 판이 반드시 끝난다.

@@ -22,6 +22,7 @@ namespace JHY
             { 'k', new Color32(42, 26, 16, 255) }, { 'w', new Color32(230, 212, 164, 255) }, { 'b', new Color32(150, 104, 58, 255) },
             { 'r', new Color32(217, 47, 39, 255) }, { 'd', new Color32(158, 30, 28, 255) }, { 'c', new Color32(110, 190, 230, 255) }, { 'n', new Color32(62, 130, 190, 255) },
             { 'a', new Color32(240, 134, 29, 255) }, { 'v', new Color32(150, 90, 200, 255) },
+            { 'A', new Color32(156, 148, 143, 255) }, { 'B', new Color32(230, 219, 211, 255) }, { 'C', new Color32(243, 233, 226, 255) }, { 'D', new Color32(249, 238, 231, 255) },
         };
 
         /// <summary>아래를 가리키는 화살표. 하얀색이라 원하는 색을 입힌다.</summary>
@@ -55,7 +56,16 @@ namespace JHY
 
         public static Sprite Spark => Get("Spark", BugPixels, () => new[] { "yy", "oo" });
 
-        public static Sprite Bullet => Get("Bullet", PixelCanvas.CellsPerUnit, () => new[] { ".####.", "######", "######", "######", "gggggg", ".gggg." });
+        /// <summary>하얀 한 칸.</summary>
+        public static Sprite Cell => Get("Cell", PixelCanvas.CellsPerUnit, () => new[] { "#" });
+        /// <summary>비비탄. 한 칸의 크기는 곤충 그림과 같다.</summary>
+        public static Sprite Bullet => Get("Bullet", BugPixels, () => new[]
+        {
+            "........AAAA........", "......AABBBBAA......", ".....ABBCCCCBBA.....", "....ABCCDDDDCCBA....", "...ABCDDDDDDDDCBA...",
+            "..ABCDDDDDDDDDDCBA..", ".ABCDDDDDDDDDDDDCBA.", ".ABCDDDDDDDDDDDDCBA.", "ABCDDDDDDDDDDDDDDCBA", "ABCDDDDDDDDDDDDDDCBA",
+            "ABCDDDDDDDDDDDDDDCBA", "ABCDDDDDDDDDDDDDDCBA", ".ABCDDDDDDDDDDDDCBA.", ".ABCDDDDDDDDDDDDCBA.", "..ABCDDDDDDDDDDCBA..",
+            "...ABCDDDDDDDDCBA...", "....ABCCDDDDCCBA....", ".....ABBCCCCBBA.....", "......AABBBBAA......", "........AAAA........",
+        });
 
         /// <summary>특성의 분류를 나타내는 그림: 공격은 뿔, 방어는 방패, 넉백은 불꽃, 이동은 날개, 특수는 별.</summary>
         public static Sprite TraitIcon(EffectGroup group) => group switch
@@ -108,6 +118,11 @@ namespace JHY
                 return made["Plate"] = Build("Plate", pixels, width, height, 12.5f, new Vector4(slant + line, line, slant + line, line));
             }
         }
+
+        private static readonly string[] SeedLarge = { "...n...", "..ncn..", ".nc#cn.", "nc###cn", ".nc#cn.", "..ncn..", "...n..." }, SeedSmall = { ".......", "...n...", "..n#n..", ".n###n.", "..n#n..", "...n...", "......." };
+
+        /// <summary>에네르기파를 쓸 수 있을 때 뿔 앞에 떠 있는 작은 구슬.</summary>
+        public static Sprite LaserSeed(int frame) => frame == 0 ? Get("LaserSeed0", PixelCanvas.CellsPerUnit, () => SeedLarge) : Get("LaserSeed1", PixelCanvas.CellsPerUnit, () => SeedSmall);
 
         public static Sprite Square => Get("Square", PixelCanvas.CellsPerUnit, () => new[] { "#" });
 

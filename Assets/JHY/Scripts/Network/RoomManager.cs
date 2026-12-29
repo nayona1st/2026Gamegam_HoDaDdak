@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Unity.Netcode;
+using Unity.Netcode.Transports.SinglePlayer;
 using Unity.Services.Authentication;
 using Unity.Services.Core;
 using Unity.Services.Multiplayer;
@@ -19,6 +20,13 @@ namespace JHY
         public string Status { get; private set; } = "";
         /// <summary>방장이 나가서 새 방으로 옮겨 가는 중인지.</summary>
         public bool IsRecovering { get; private set; }
+        /// <summary>혼자 하는 연습장에 있는지. 인터넷을 쓰지 않으므로 Session이 없다.</summary>
+        public bool IsPractice { get; private set; }
+        /// <summary>방이나 연습장에 들어와 있는지. 아니면 메인 메뉴다.</summary>
+        public bool IsPlaying => Session != null || IsRecovering || IsPractice;
+
+        // 연습장에 있는 동안 떼어 둔, 온라인에서 쓰는 통신 장치
+        private NetworkTransport online;
 
         /// <summary>방 상태나 안내 문구가 바뀔 때마다 호출된다.</summary>
         public event Action Changed;
@@ -116,8 +124,62 @@ namespace JHY
             });
         }
 
+        // ---------- 연습장 ----------
+
+        /// <summary>연습장을 연다. 밖으로 나가지 않는 통신 장치로 바꿔서, 인터넷이 없어도 된다.</summary>
+        public async Task StartPracticeAsync()
+        {
+            if (IsBusy || IsPlaying) return;
+            IsBusy = true;
+            SetStatus("연습장으로 가는 중...");
+            var network = NetworkManager.Singleton;
+            await WaitUntilAsync(() => !network.IsListening && !network.ShutdownInProgress, 5f);
+            if (this == null) return;
+            try
+            {
+                if (!network.TryGetComponent<SinglePlayerTransport>(out var alone)) alone = network.gameObject.AddComponent<SinglePlayerTransport>();
+                online = network.NetworkConfig.NetworkTransport;
+                network.NetworkConfig.NetworkTransport = alone;
+                IsPractice = true;
+                Status = "";
+                if (!network.StartHost()) EndPractice("연습장을 열지 못했습니다.");
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                EndPractice("연습장을 열지 못했습니다.");
+            }
+            finally
+            {
+                IsBusy = false;
+                Changed?.Invoke();
+            }
+        }
+
+        private async Task LeavePracticeAsync()
+        {
+            if (IsBusy) return;
+            IsBusy = true;
+            var network = NetworkManager.Singleton;
+            network.Shutdown();
+            await WaitUntilAsync(() => !network.IsListening && !network.ShutdownInProgress, 5f);
+            if (this == null) return;
+            IsBusy = false;
+            EndPractice("");
+            if (MatchManager.Instance != null) MatchManager.Instance.CancelRecovery();
+        }
+
+        private void EndPractice(string message)
+        {
+            if (online != null) NetworkManager.Singleton.NetworkConfig.NetworkTransport = online;
+            online = null;
+            IsPractice = false;
+            SetStatus(message);
+        }
+
         public Task LeaveRoomAsync()
         {
+            if (IsPractice) return LeavePracticeAsync();
             if (IsRecovering)
             {
                 stopRecovering = true;

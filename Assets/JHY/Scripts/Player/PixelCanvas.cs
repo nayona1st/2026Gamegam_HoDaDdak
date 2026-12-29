@@ -86,6 +86,50 @@ namespace JHY
             for (var i = 0; i < length; i++) Dot(Round(at.x - direction.x * i), Round(at.y - direction.y * i), s, color);
         }
 
+        /// <summary>세모. 꼭짓점은 묶음 칸 좌표다.</summary>
+        public void Triangle(Vector2 a, Vector2 b, Vector2 c, int s, Color32 color)
+        {
+            int bottom = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, Mathf.Min(b.y, c.y)))), top = Mathf.Min(Height / s - 1, Mathf.FloorToInt(Mathf.Max(a.y, Mathf.Max(b.y, c.y))));
+            for (var y = bottom; y <= top; y++)
+            {
+                if (!Slice(a, b, c, y + 0.5f, out var from, out var to)) continue;
+                for (int x = Mathf.Max(0, Mathf.FloorToInt(from + 0.5f)), last = Mathf.Min(Width / s - 1, Mathf.FloorToInt(to)); x <= last; x++) Dot(x, y, s, color);
+            }
+        }
+
+        /// <summary>세모를 y 높이에서 자른 왼쪽과 오른쪽 끝. 지나지 않으면 false.</summary>
+        public static bool Slice(Vector2 a, Vector2 b, Vector2 c, float y, out float from, out float to)
+        {
+            from = float.MaxValue;
+            to = float.MinValue;
+            Cut(a, b, y, ref from, ref to);
+            Cut(b, c, y, ref from, ref to);
+            Cut(c, a, y, ref from, ref to);
+            return from <= to;
+        }
+
+        private static void Cut(Vector2 a, Vector2 b, float y, ref float from, ref float to)
+        {
+            if (a.y > y == b.y > y) return;
+            var x = a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y);
+            from = Mathf.Min(from, x);
+            to = Mathf.Max(to, x);
+        }
+
+        /// <summary>속이 찬 원. 가운데는 묶음 칸 좌표다.</summary>
+        public void Disc(Vector2 center, float radius, int s, Color32 color)
+        {
+            int bottom = Mathf.Max(0, Mathf.FloorToInt(center.y - radius)), top = Mathf.Min(Height / s - 1, Mathf.FloorToInt(center.y + radius));
+            for (var y = bottom; y <= top; y++)
+            {
+                var dy = y + 0.5f - center.y;
+                var half = radius * radius - dy * dy;
+                if (half <= 0f) continue;
+                half = Mathf.Sqrt(half);
+                for (int x = Mathf.Max(0, Mathf.FloorToInt(center.x - half + 0.5f)), last = Mathf.Min(Width / s - 1, Mathf.FloorToInt(center.x + half - 0.5f)); x <= last; x++) Dot(x, y, s, color);
+            }
+        }
+
         /// <summary>뾰족한 별. 반지름은 칸 수.</summary>
         public void Star(Vector2 center, float outer, float inner, int points, float angle, int s, Color32 color)
         {

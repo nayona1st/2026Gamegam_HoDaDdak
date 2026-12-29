@@ -52,8 +52,7 @@ namespace JHY
 
         private readonly List<Card> cards = new List<Card>();
         private Image body;
-        private Text bugName, clearText, photoText;
-        private Image photo;
+        private Text bugName, clearText;
         private int character;
         private bool confirmClear;
 
@@ -135,8 +134,8 @@ namespace JHY
 
         private void BuildTools(Transform content)
         {
-            bugName = PixelUI.NewText("BugName", content, new Vector2(ToolsX, 352f), new Vector2(ToolsWidth, 72f), "", 60);
-            var note = PixelUI.NewText("Note", content, new Vector2(ToolsX, 286f), new Vector2(ToolsWidth, 32f), "그린 그대로 경기에 나옵니다. 능력은 바뀌지 않아요", 24);
+            bugName = PixelUI.NewText("BugName", content, new Vector2(ToolsX, 264f), new Vector2(ToolsWidth, 72f), "", 60);
+            var note = PixelUI.NewText("Note", content, new Vector2(ToolsX, 198f), new Vector2(ToolsWidth, 32f), "그린 그대로 경기에 나옵니다. 능력은 바뀌지 않아요", 24);
             note.color = new Color32(0x50, 0x44, 0x36, 0xFF);
 
             // 빨강은 뿔 전용이라 고를 수 없다. 남은 색을 한 줄로 놓는다.
@@ -146,28 +145,17 @@ namespace JHY
                 var index = i;
                 colors[i].gameObject.SetActive(i != PartDrawing.HornColor);
                 if (i == PartDrawing.HornColor) continue;
-                Move(colors[i].transform, new Vector2(ToolsX + (shown++ - (colors.Length - 2) / 2f) * ColorStep, 196f), Vector2.one * ColorSize);
+                Move(colors[i].transform, new Vector2(ToolsX + (shown++ - (colors.Length - 2) / 2f) * ColorStep, 92f), Vector2.one * ColorSize);
                 colors[i].onClick.AddListener(() => SetColor(index));
             }
 
-            PlaceButton(undoButton, buttonGreen, "되돌리기", new Vector2(ToolsX - 158f, 84f), 300f);
-            PlaceButton(clearButton, buttonGray, "모두 지우기", new Vector2(ToolsX + 158f, 84f), 300f);
-            PlaceButton(randomButton, buttonGray, "랜덤 그림 넣기", new Vector2(ToolsX, -20f), ToolsWidth);
+            PlaceButton(undoButton, buttonGreen, "되돌리기", new Vector2(ToolsX - 158f, -36f), 300f);
+            PlaceButton(clearButton, buttonGray, "모두 지우기", new Vector2(ToolsX + 158f, -36f), 300f);
+            PlaceButton(randomButton, buttonGray, "랜덤 그림 넣기", new Vector2(ToolsX, -140f), ToolsWidth);
             clearText = clearButton.GetComponentInChildren<Text>(true);
             undoButton.onClick.AddListener(pad.Undo);
             clearButton.onClick.AddListener(Clear);
             randomButton.onClick.AddListener(AddRandom);
-
-            // '줴줴이야' 특성으로 이겼을 때 뜨는 사진
-            var box = PixelUI.NewImage("PhotoBox", content, new Vector2(ToolsX, -264f), new Vector2(ToolsWidth, 344f), PixelUI.Frame).transform;
-            PixelUI.NewText("Title", box, new Vector2(0f, 128f), new Vector2(560f, 40f), "'줴줴이야' 사진", 36);
-            var frame = PixelUI.NewImage("Frame", box, new Vector2(-176f, -24f), Vector2.one * 208f, null);
-            frame.color = PickColors.Line;
-            PixelUI.NewImage("Back", box, new Vector2(-176f, -24f), Vector2.one * 200f, null);
-            photo = PixelUI.NewImage("Photo", box, new Vector2(-176f, -24f), Vector2.one * 192f, null);
-            photo.preserveAspect = true;
-            PixelUI.NewText("Note", box, new Vector2(112f, 40f), new Vector2(320f, 64f), "이 특성을 끼고 이기면\n모두의 화면에 크게 떠요", 24);
-            photoText = PixelUI.NewButton(box, new Vector2(112f, -72f), new Vector2(304f, 88f), "", buttonGreen, ChoosePhoto).GetComponentInChildren<Text>();
         }
 
         private static void PlaceButton(Button button, Sprite sprite, string label, Vector2 at, float width)
@@ -250,13 +238,6 @@ namespace JHY
             for (var i = 0; i < colors.Length; i++) colors[i].transform.localScale = Vector3.one * (i == index ? 1.2f : 0.9f);
         }
 
-        private void ChoosePhoto()
-        {
-            if (TauntPhoto.Choose(out var problem)) Say("사진을 바꿨습니다");
-            else if (problem.Length > 0) Say(problem, true);
-            Refresh();
-        }
-
         private void Say(string text, bool isProblem = false)
         {
             message.text = text;
@@ -284,9 +265,6 @@ namespace JHY
                 CharacterCard.Place(card.Bug, CharacterSprites.Get(i, 0).Idle[0], CardScale);
                 CharacterCard.PlaceSkin(card.Skin, CharacterSkins.Get(i), CardScale);
             }
-            photo.sprite = TauntPhoto.Preview;
-            photo.enabled = photo.sprite != null;
-            photoText.text = TauntPhoto.Has ? "사진 바꾸기" : "사진 고르기";
         }
     }
 }

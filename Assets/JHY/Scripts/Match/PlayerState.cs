@@ -25,8 +25,10 @@ namespace JHY
         public byte Points;
         /// <summary>지금까지 받은 코스트의 합.</summary>
         public int Budget;
-        /// <summary>이번 점수를 놓고 싸운 판들 가운데 상대에게 준 피해가 가장 컸던 판의 피해(%).</summary>
-        public float BestDamage;
+        /// <summary>이번 점수를 놓고 싸운 판들에서 한 판에 가장 많이 준 피해와 한 판에 가장 많이 맞은 피해(%). 서로 다른 판이어도 된다.</summary>
+        public float BestDealt, BestTaken;
+        /// <summary>이번 점수를 놓고 싸우는 동안 상대를 떨어뜨린 횟수.</summary>
+        public byte Kills;
         /// <summary>지난번 점수가 났을 때 받은 코스트.</summary>
         public int Reward;
         /// <summary>이번 정비에서 상점을 재입고한 횟수.</summary>
@@ -44,14 +46,16 @@ namespace JHY
             serializer.SerializeValue(ref Rounds);
             serializer.SerializeValue(ref Points);
             serializer.SerializeValue(ref Budget);
-            serializer.SerializeValue(ref BestDamage);
+            serializer.SerializeValue(ref BestDealt);
+            serializer.SerializeValue(ref BestTaken);
+            serializer.SerializeValue(ref Kills);
             serializer.SerializeValue(ref Reward);
             serializer.SerializeValue(ref Restocks);
         }
 
         public bool Equals(PlayerState other) =>
             ClientId == other.ClientId && PlayerId == other.PlayerId && Name == other.Name && Team == other.Team && Ready == other.Ready && IsBot == other.IsBot && Connected == other.Connected &&
-            Rounds == other.Rounds && Points == other.Points && Budget == other.Budget && BestDamage == other.BestDamage && Reward == other.Reward && Restocks == other.Restocks;
+            Rounds == other.Rounds && Points == other.Points && Budget == other.Budget && BestDealt == other.BestDealt && BestTaken == other.BestTaken && Kills == other.Kills && Reward == other.Reward && Restocks == other.Restocks;
 
         public override bool Equals(object obj) => obj is PlayerState other && Equals(other);
         public override int GetHashCode() => ClientId.GetHashCode();
@@ -66,8 +70,9 @@ namespace JHY
 
         /// <summary>경기를 시작할 때 받는 코스트.</summary>
         public const int StartCost = 100;
-        // 점수가 날 때마다 준 피해에서 이만큼을 코스트로 받는다.
-        private const float WinnerShare = 1f / 2f, LoserShare = 1f;
+        // 점수가 날 때마다 주고받은 피해에서 이만큼을 코스트로 받고, 상대를 떨어뜨릴 때마다 더 받는다.
+        private const float WinnerShare = 0.5f, LoserShare = 0.9f;
+        private const int KillReward = 70;
         // 상점을 처음 재입고하는 값. 같은 정비에서 다시 할 때마다 두 배가 된다.
         private const int RestockCost = 50;
 
@@ -86,8 +91,8 @@ namespace JHY
         public static int RestockPrice(int restocks) => RestockCost << Mathf.Min(restocks, 10);
 
         /// <summary>점수가 났을 때 받는 코스트.</summary>
-        /// <param name="damage">피해를 가장 많이 준 판의 피해(%).</param>
-        public static int Reward(float damage, bool won) => Mathf.RoundToInt(damage * (won ? WinnerShare : LoserShare));
+        /// <param name="damage">한 판에 가장 많이 준 피해와 가장 많이 맞은 피해의 합(%).</param>
+        public static int Reward(float damage, bool won, int kills) => Mathf.FloorToInt(damage * (won ? WinnerShare : LoserShare) + 0.5f) + KillReward * kills;
 
         public static string Name(MatchMode mode) => mode == MatchMode.Teams ? "2대2" : "개인전";
     }

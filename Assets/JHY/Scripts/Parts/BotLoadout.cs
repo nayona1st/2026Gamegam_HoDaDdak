@@ -62,6 +62,9 @@ namespace JHY
             return build;
         }
 
+        /// <summary>뿔을 그리기 전에 쓰는 기본 뿔. 연습장에 처음 들어갈 때 쥐여 준다.</summary>
+        internal static byte[] StarterHorn(int character) => DrawHorn(Horns[0], CharacterDatabase.Get(character).HornStart);
+
         private static byte[] DrawHorn(float[][] lines, Vector2 start)
         {
             // 머리가 앞으로 나온 캐릭터는 종이 밖으로 나가지 않게 짧게 그린다.

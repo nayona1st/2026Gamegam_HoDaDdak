@@ -113,6 +113,9 @@ namespace JHY
             content.sizeDelta = new Vector2(0f, (rows - 1) * step.y + size.y);
         }
 
+        /// <summary>맨 위로 올린다. 다른 목록으로 바꿀 때 쓴다.</summary>
+        public void ShowFirst() => scroll.verticalNormalizedPosition = 1f;
+
         /// <summary>맨 아래로 내린다. 새로 생긴 칸을 보여 줄 때 쓴다.</summary>
         public void ShowLast() => scroll.verticalNormalizedPosition = 0f;
 

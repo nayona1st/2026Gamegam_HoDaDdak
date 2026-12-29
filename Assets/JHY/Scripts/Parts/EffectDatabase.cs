@@ -78,7 +78,7 @@ namespace JHY
             Ability(Fast, EffectGroup.Attack, "그누구보다빠르게난남들과는다르게색다르게리듬을타는비트위의나그네", 80, "돌진 대기와 다시 때리는 시간 50% 감소", "비트 위의 나그네"),
             Ability(Shockwave, EffectGroup.Attack, "터질듯한 뿔???", 53, "맞히면 충격파가 퍼져 주변 상대에게 그 피해의 50%를 더 줌"),
             Ability(Stun, EffectGroup.Special, "내가 고자라니", 57, "맞은 상대가 0.1초 동안 더 못 움직임(스턴). 대신 내가 주는 피해 10% 감소"),
-            Ability(Laser, EffectGroup.Attack, "에네르기파", 20, "10초 동안 안 맞으면 화면을 덮는 레이저 발사. 피해 300"),
+            Ability(Laser, EffectGroup.Attack, "에네르기파", 20, "오른쪽 클릭을 6초 누르고 떼면 빛줄기 발사(피해 300). 모으는 동안 받는 피해와 넉백 2배"),
             Ability(Trouble, EffectGroup.Attack, "트러블메이커", 80, "몸이 닿아 있는 상대에게 1초에 5씩 피해"),
             Ability(Lucky, EffectGroup.Special, "운수 좋은날", 7, "맞히면 0.05% 확률로 바로 점수를 얻고 판을 이김"),
             Ability(Alliance, EffectGroup.Special, "이번만 임시동맹이다", 133, "개인전에서 무작위 한 명과 동맹. 둘만 남으면 풀림(셋 이상일 때만)", "이번만 임시동맹"),
@@ -93,7 +93,7 @@ namespace JHY
             Ability(Suplex, EffectGroup.Knockback, "보충제 수플렉스", 50, "맞은 상대를 앞이 아니라 내 뒤로 날림"),
             Ability(Jam, EffectGroup.Special, "전파방해", 70, "탈락하면 상대의 화면이 흐려짐 (판이 끝났으면 다음 판에 적용)"),
             Ability(SixSeven, EffectGroup.Special, "67", 45, "준 피해가 6이나 7의 배수면 67 소리가 남"),
-            Ability(Drunk, EffectGroup.Special, "주정뱅이", 80, "마우스가 반대로 움직임. 공격력과 주는 넉백 +20%, 받는 피해 -20%"),
+            Ability(Drunk, EffectGroup.Special, "주정뱅이", 80, "마우스의 좌우가 반대로 움직임. 공격력과 주는 넉백 +20%, 받는 피해 -20%"),
             Ability(Melona, EffectGroup.Special, "메로나-19", 100, "1초마다 내 배율 +2. 맞히면 5% 확률로 옮기고, 그 뒤로 나는 +1"),
         };
 
