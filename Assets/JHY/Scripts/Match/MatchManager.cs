@@ -73,6 +73,11 @@ namespace JHY
         // 이번 판에 상대에게 준 피해. 판이 끝나면 PlayerState.BestDamage에 반영한다.
         private readonly float[] roundDamage = new float[MatchRules.MaxPlayers];
 
+        private const float ShareInterval = 0.25f;
+        // 아직 알리지 않은, 자리마다 뺏거나 빼앗긴 코스트
+        private readonly int[] stolen = new int[MatchRules.MaxPlayers];
+        private float nextShare;
+
         private class Snapshot
         {
             public MatchMode Mode;
@@ -390,8 +395,21 @@ namespace JHY
         public void StealCost(int to, int from, int amount)
         {
             if (!IsServer || Phase != MatchPhase.Fight) return;
-            AddBudget(from, -amount);
-            AddBudget(to, amount);
+            stolen[from] -= amount;
+            stolen[to] += amount;
+        }
+
+        // 아주 빠르게 때리면 한 대마다 모두의 화면을 다시 그리게 되므로, 뺏은 코스트는 모아서 알린다.
+        private void ShareStolen()
+        {
+            if (Time.time < nextShare) return;
+            nextShare = Time.time + ShareInterval;
+            for (var i = 0; i < stolen.Length; i++)
+            {
+                if (stolen[i] == 0) continue;
+                if (i < players.Count && (Phase == MatchPhase.Fight || Phase == MatchPhase.RoundEnd)) AddBudget(i, stolen[i]);
+                stolen[i] = 0;
+            }
         }
 
         private void AddBudget(int slot, int amount)
@@ -435,6 +453,7 @@ namespace JHY
         {
             if (!IsSpawned || !IsServer) return;
             if (Phase == MatchPhase.Restoring) UpdateRestore();
+            ShareStolen();
             if (NetworkManager.ServerTime.Time < phaseEndTime.Value) return;
             if (Phase == MatchPhase.Countdown) phase.Value = MatchPhase.Fight;
             else if (Phase == MatchPhase.RoundEnd) FinishRound();

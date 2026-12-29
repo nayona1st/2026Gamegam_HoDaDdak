@@ -20,8 +20,9 @@ namespace JHY
 
         // 제목 그림의 한 칸을 화면에서 몇으로 보여 줄지. 창 그림과 같다.
         private const float TitlePixel = 8f;
-        private static readonly Vector2 ButtonSize = new Vector2(432f, 112f);
-        private const float ButtonGap = 32f, ButtonHeight = 152f;
+        // 메뉴 버튼의 크기와, 맨 위 버튼의 높이(화면 아래에서), 버튼 사이의 간격
+        private static readonly Vector2 ButtonSize = new Vector2(560f, 112f);
+        private const float ButtonTop = 549f, ButtonStep = 145f;
 
         private GameObject joinPopup;
         private Text joinMessage;
@@ -93,7 +94,7 @@ namespace JHY
 
         // ---------- 메인 메뉴 ----------
 
-        // 씬의 버튼을 그대로 쓰고, 제목은 위쪽 가운데에, 버튼은 아래쪽에 나란히 놓는다.
+        // 씬의 버튼을 그대로 쓰고, 제목은 위쪽 가운데에, 버튼은 그 아래에 세로로 놓는다.
         private void BuildMenu()
         {
             lobbyPanel.GetComponent<Image>().enabled = false;
@@ -117,21 +118,13 @@ namespace JHY
                 rect.anchoredPosition = new Vector2(0f, -40f);
             }
 
-            var step = ButtonSize.x + ButtonGap;
-            Place(createButton, PixelUI.Green, "방 만들기", -step);
-            Place(joinButton, PixelUI.Green, "방 참여하기", 0f);
-            Place(lobby.Find("WorkshopButton").GetComponent<Button>(), PixelUI.Gray, "커스터마이징", step);
+            MenuButton.Restyle(createButton, "방 만들기", ButtonTop, ButtonSize);
+            MenuButton.Restyle(joinButton, "방 참여하기", ButtonTop - ButtonStep, ButtonSize);
+            MenuButton.Restyle(lobby.Find("WorkshopButton").GetComponent<Button>(), "커스터마이징", ButtonTop - ButtonStep * 2f, ButtonSize);
 
             // 안내 글자는 어두운 통나무 위에 놓이므로 밝게 쓴다.
             statusText.color = PickColors.Paper;
             if (statusText.TryGetComponent<Outline>(out var outline)) outline.effectColor = PickColors.Ink;
-        }
-
-        private static void Place(Button button, Sprite sprite, string label, float x)
-        {
-            var rect = button.GetComponent<RectTransform>();
-            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0f);
-            PixelUI.Restyle(button, sprite, label, new Vector2(x, ButtonHeight), ButtonSize);
         }
 
         private void OnCreate() => nickname.Open(() => _ = room.CreateRoomAsync());

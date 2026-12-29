@@ -24,6 +24,7 @@ namespace JHY
         public event Action Changed;
 
         // 연결 번호 → 방에서 쓰는 플레이어 번호. 끊긴 사람의 자리를 비울 때 쓴다.
+        private const string VersionKey = "version";
         private readonly Dictionary<ulong, string> playerIds = new Dictionary<ulong, string>();
         private bool wantLocked, isLocked, savingLock, stopRecovering;
 
@@ -76,9 +77,19 @@ namespace JHY
         {
             return RunAsync("방을 만드는 중...", async () =>
             {
-                var options = new SessionOptions { MaxPlayers = MatchRules.MaxPlayers, IsPrivate = true }.WithRelayNetwork();
-                Bind(await MultiplayerService.Instance.CreateSessionAsync(options));
+                Bind(await MultiplayerService.Instance.CreateSessionAsync(RoomOptions()));
             });
+        }
+
+        private static SessionOptions RoomOptions(string type = null)
+        {
+            var options = new SessionOptions
+            {
+                MaxPlayers = MatchRules.MaxPlayers, IsPrivate = true,
+                SessionProperties = new Dictionary<string, SessionProperty> { { VersionKey, new SessionProperty(GameVersion.Text, VisibilityPropertyOptions.Member) } },
+            };
+            if (type != null) options.Type = type;
+            return options.WithRelayNetwork();
         }
 
         public Task JoinRoomAsync(string code)
@@ -91,7 +102,18 @@ namespace JHY
             }
 
             return RunAsync("참가하는 중...", async () =>
-                Bind(await MultiplayerService.Instance.JoinSessionByCodeAsync(code)));
+            {
+                var session = await MultiplayerService.Instance.JoinSessionByCodeAsync(code);
+                if (session.Properties.TryGetValue(VersionKey, out var version) && version.Value == GameVersion.Text)
+                {
+                    Bind(session);
+                    return;
+                }
+                // 다른 버전끼리 싸우면 서로의 데이터를 못 읽는다. 들어가기 전에 나온다.
+                await LeaveQuietlyAsync(session);
+                if (MatchManager.Instance != null) MatchManager.Instance.CancelRecovery();
+                Status = "방장과 게임 버전이 달라요. 같은 실행 파일을 써 주세요";
+            });
         }
 
         public Task LeaveRoomAsync()
@@ -260,8 +282,7 @@ namespace JHY
             {
                 try
                 {
-                    var options = new SessionOptions { Type = roomId, MaxPlayers = MatchRules.MaxPlayers, IsPrivate = true }.WithRelayNetwork();
-                    var session = await MultiplayerService.Instance.CreateOrJoinSessionAsync(roomId, options);
+                    var session = await MultiplayerService.Instance.CreateOrJoinSessionAsync(roomId, RoomOptions(roomId));
                     // 새 방장이 연결을 여는 중일 수 있어서 실제로 이어질 때까지 기다린다.
                     // 그 사람마저 나가면 방만 내게 넘어오므로(IsHost), 나와서 처음부터 다시 연다.
                     await WaitUntilAsync(() => stopRecovering || match.IsSpawned || session.IsHost, 12f);
